@@ -13,12 +13,12 @@ Dann http://localhost:8124 öffnen (anderer Port: `python3 serve.py 9000`). Tast
 | Taste | mit Ball | ohne Ball |
 |---|---|---|
 | W A S D, Shift | laufen, sprinten | laufen, sprinten |
-| J | Pass (weißer Ring zeigt das Ziel) | sauberes Tackling |
-| K halten | Schuss, Richtung hoch/runter wählt die Ecke | |
+| J | Pass (weißer Ring zeigt das Ziel) | Tackling, gehalten: Gegner stellen und im richtigen Moment abnehmen |
+| K halten | Schuss, Richtung hoch/runter wählt die Ecke, der Kreis im Tor zeigt das Ziel | |
 | L | Flanke | |
 | Leertaste | | Grätsche |
 | F / E | Ellbogen, Kopfstoß / Sprungtritt | dasselbe |
-| Q | | Spieler wechseln |
+| Q | | Spieler wechseln (blasser Ring zeigt den nächsten) |
 | C, M, Esc | Kamera, Ton, Pause | |
 
 **Liga:** sechs Vereine, jeder stärker und brutaler als der vorige. Ein Sieg bringt das nächste Spiel, nach drei Niederlagen ist die Saison vorbei. Wer k. o. geht, fehlt im nächsten Spiel und wird von der Bank ersetzt. Der Stand liegt im Browser (localStorage). Im Freundschaftsspiel sind Gegner und Brutalität frei wählbar.

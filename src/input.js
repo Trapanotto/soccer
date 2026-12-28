@@ -14,6 +14,6 @@ export class Input {
     }
     if (g) { const b = i => g.buttons[i]?.pressed, n = b(12) ? [0, -1] : b(13) ? [0, 1] : b(14) ? [-1, 0] : b(15) ? [1, 0] : null; if (n && !this.pad.nav) o.nav = n; this.pad.nav = !!n; }
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } const s = Math.sin(camYaw), c = Math.cos(camYaw); // camYaw: heading the camera looks along
-    this.dir.set(s * y - c * x, 0, c * y + s * x); return Object.assign(o, { dir: this.dir, sprint, shootHeld: held });
+    this.dir.set(s * y - c * x, 0, c * y + s * x); return Object.assign(o, { dir: this.dir, sprint, shootHeld: held, passHeld: !!(k.KeyJ || g?.buttons[0]?.pressed) });
   }
 }

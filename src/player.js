@@ -55,10 +55,10 @@ export class Player {
       else if (a.getup) vl.set(0, 0, 0); else if (n === 'kick' || n === 'pass' || n === 'header') vl.multiplyScalar(Math.exp(-1.6 * dt)); else vl.multiplyScalar(Math.exp(-2.6 * dt));
       if (a.t >= a.dur) { this.act = null; if (a.done.any && this.lookT > 0 && !this.gk) this.ge = { n: ['shrug', 'wave', 'shrug', 'flex'][Math.random() * 4 | 0], t: 0, w: 0 }; }
     } else {
-      const acc = (this.want.lengthSq() < .05 ? 22 : this.want.dot(vl) < 0 ? 27 : 15) * (.75 + .25 * this.pace); v.copy(this.want).sub(vl); const l = v.length(), m = acc * dt; if (l > m) v.multiplyScalar(m / l); const px = vl.x, pz = vl.z; vl.add(v);
+      const acc = (this.want.lengthSq() < .05 ? 22 : this.want.dot(vl) < 0 ? 27 : 15) * (.75 + .25 * this.pace) * (this.ctl ? 1.5 : 1); v.copy(this.want).sub(vl); const l = v.length(), m = acc * dt; if (l > m) v.multiplyScalar(m / l); const px = vl.x, pz = vl.z; vl.add(v);
       const sp = Math.hypot(vl.x, vl.z); let ty = this.yaw; if (sp > .7) ty = Math.atan2(vl.x, vl.z); if (this.face !== undefined && (sp < 2.2 || this.strafe)) ty = this.face; else if (sp < 4.2 && this.want.lengthSq() > 1 && this.want.dot(vl) < 0) ty = Math.atan2(this.want.x, this.want.z); // turns while the feet still brake
       let d = angDiff(this.yaw, ty); if (Math.abs(d) > 2.5) { this.way ||= Math.sign(d); if (Math.sign(d) !== this.way) d += this.way * Math.PI * 2; } else this.way = 0;
-      const mx = (sp > 5 ? 9.5 : 11.5) * dt, tr = clamp(d * Math.min(1, dt * (sp > 5 ? 10 : 13)), -mx, mx); this.yaw += tr; this.lead = damp(this.lead || 0, clamp(d * .5, -.75, .75), 14, dt);
+      const mx = (sp > 5 ? 9.5 : 11.5) * (this.ctl ? 1.3 : 1) * dt, tr = clamp(d * Math.min(1, dt * (sp > 5 ? 10 : 13)), -mx, mx); this.yaw += tr; this.lead = damp(this.lead || 0, clamp(d * .5, -.75, .75), 14, dt);
       const ax = (vl.x - px) / (dt || 1), az = (vl.z - pz) / (dt || 1), fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), dec = clamp(-(ax * fx + az * fz) / 20 - .25, 0, 1) * smooth(1, 4.5, Math.hypot(px, pz)); this.brake = damp(this.brake || 0, dec, dec > (this.brake || 0) ? 16 : 4.5, dt); this.lean = damp(this.lean, clamp((ax * -fz + az * fx) * .018, -.28, .28), 7, dt); this.pitch = damp(this.pitch, clamp((ax * fx + az * fz) * .012, -.21, .16), 7, dt);
       this.stam = clamp(this.stam + (sp > 6.2 ? -dt * .055 : dt * (sp < 3 ? .09 : .045)), 0, 1);
     }
