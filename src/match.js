@@ -3,6 +3,8 @@ import { F, clamp, lerp, rnd, pick, smooth, angDiff } from './util.js';
 import { Player } from './player.js';
 import { makeAvatar, A } from './assets.js';
 import { CLUBS, BENCH } from './league.js';
+import { WX } from './weather.js';
+import { soak, mudAt } from './blood.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), t1 = V(), t2 = V(), t3 = V();
 // closest points of two segments; returns the distance, leaves the points in sA and sB
@@ -78,7 +80,7 @@ export class Match {
     for (const p of this.all) if (p !== this.active || !live || this.bot || this.state === 'goal' && p === this.scorer) this.ai(p, dt, live);
     for (const p of this.all) { p.move(dt); this.action(p, dt); this.downed(p, dt); }
     if (this.guard) { this.guard -= dt; if (this.guard <= 0 || b.owner !== this.kicker || Math.hypot(b.pos.x, b.pos.z) > 2.5) this.guard = 0; else for (const p of this.teams[1 - this.kickTeam].players) { const r = Math.hypot(p.pos.x, p.pos.z); if (r < 9.3 && p.up) p.pos.multiplyScalar(9.3 / Math.max(r, .1)); } }
-    this.separate(dt); this.bodies();
+    this.separate(dt); this.bodies(); if (WX.wet && live) this.mire(dt);
     const n = Math.max(1, Math.ceil(dt / .006)); this.possess(dt); for (let i = 0; i < n; i++) b.step(dt / n, this.ev);
     if (b.held && b.owner) this.holdBall(b.owner);
     if (b.shot && !b.shot.wide && this.state === 'play' && Math.abs(b.pos.x) > F.hx + .2) { b.shot.wide = 1; if (Math.abs(b.pos.z) < F.goalW + 1.9 && b.pos.y < F.goalH + 1.4) { this.sound.ooh(); this.hud.feed(pick(['Knapp vorbei!', 'Haarscharf daneben!', 'Das war eng!'])); this.stadium.excite = Math.max(this.stadium.excite, .5); } }
@@ -264,6 +266,17 @@ export class Match {
       const l = Math.hypot(u1.x, u1.z) || 1, m = Math.min(.09, Math.max(0, d - .1) * clamp(dt / Math.max(dt, .2 - w), 0, 1)); p.pos.x += u1.x / l * m; p.pos.z += u1.z / l * m; return true;
     });
   }
+  /** wet pitch: boots churn it up, whoever slides or falls takes it home on his shirt */
+  mire(dt) {
+    const add = (M, k, a) => { M[k] += Math.max(0, .85 - M[k]) * Math.min(1, a); }; // the dirtier, the slower
+    for (const p of this.all) {
+      if (p.gone) continue; const M = p.av.mud.value, sp = Math.hypot(p.vel.x, p.vel.z), x = p.pos.x, z = p.pos.z;
+      if (p.state === 'rag') { const R = p.rag, c = R.p[1], g = R.p[0], v = R.v[0].length(), low = c.y < .34 && g.y < .3; if (!low) continue; const up = R.faceUp ? 'y' : 'z', m = mudAt(g.x, g.z); if (!p.splat) { p.splat = true; add(M, up, .3 + m * .2); add(M, 'x', .12); soak(g.x, g.z, .5, 1, .3); this.blood.dirt(t1.set(c.x, .08, c.z), t2.set(R.v[1].x * .2, .8, R.v[1].z * .2), 44, 3, .25 + m); this.sound.at(p.pos).splash(.6); } if (v > .8) { add(M, up, v * dt * (.06 + .08 * m)); soak(g.x, g.z, .3, 1, dt * v * .3); } continue; }
+      if (p.act?.name === 'slide') { const T = p.act.t; if (T > .16 && T < 1 && sp > 1) { const m = mudAt(x, z), k = dt * sp; add(M, 'x', k * (.08 + .08 * m)); add(M, 'y', k * (.065 + .06 * m)); soak(x, z, .24, 1, k * 1.1); const s = Math.sin(p.yaw), c = Math.cos(p.yaw); this.blood.dirt(t1.set(x + s * .55, .05, z + c * .55), t2.set(s * .7, .7, c * .7), Math.ceil(k * 70), 2 + sp * .36, .3 + m); if (!p.act.done.wet) { p.act.done.wet = 1; this.sound.at(p.pos).splash(1); } } continue; }
+      const f = p.phase * 2 | 0; if (f === p.ff || sp < 2.4) continue; p.ff = f; const m = mudAt(x, z), side = f ? .09 : -.09; soak(x + Math.cos(p.yaw) * side, z - Math.sin(p.yaw) * side, .17, 1, .02 + sp * .006); M.x = Math.min(.8, M.x + .0009 + m * .005 * (sp / 7)); if (sp > 4.5) { M.y = Math.min(.45, M.y + m * .0012); this.blood.dirt(t1.set(x, .04, z), t2.set(-p.vel.x / sp * .5, .7, -p.vel.z / sp * .5), 2 + (sp > 6.5 ? 2 : 0), 1.7, .25 + m); }
+      p.splat = false;
+    }
+  }
   /** who is in whose way: everybody close to a falling or lying player becomes an obstacle for his ragdoll */
   bodies() {
     for (const o of this.all) { if (o.state !== 'rag' || o.gone) continue; const R = o.rag; R.obs.length = 0; if (R.still > 1.2) continue; for (const p of this.all) { if (p === o || p.gone) continue; const dx = p.pos.x - o.pos.x, dz = p.pos.z - o.pos.z; if (dx * dx + dz * dz < 3.6) R.obs.push(...p.capsules()); } }
@@ -308,7 +321,7 @@ export class Match {
   // where the ball will be: one shared physics rollout per tick (same constants as ball.js), 0.1 s apart
   track() {
     const b = this.ball, P = this.path ??= Array.from({ length: 46 }, () => V()); let x = b.pos.x, y = b.pos.y, z = b.pos.z, vx = b.vel.x, vy = b.vel.y, vz = b.vel.z; const h = .02;
-    for (let i = 0; i < 46; i++) { P[i].set(x, y, z); for (let k = 0; k < 5; k++) { const sp = Math.hypot(vx, vy, vz), d = y > .13 ? Math.exp(-.0125 * sp * h) : 1; vy -= 9.81 * h; vx *= d; vy *= d; vz *= d; x += vx * h; y += vy * h; z += vz * h; if (y < .112) { y = .112; if (vy < -1.1) { vy *= -.58; vx *= .84; vz *= .84; } else { vy = 0; const H = Math.hypot(vx, vz), n = Math.max(0, H - (1.9 + H * .16) * h); if (H > 0) { vx *= n / H; vz *= n / H; } } } if (Math.abs(x) > F.bx - .11) { x = Math.sign(x) * (F.bx - .11); vx *= -.62; } if (Math.abs(z) > F.bz - .11) { z = Math.sign(z) * (F.bz - .11); vz *= -.62; } } }
+    for (let i = 0; i < 46; i++) { P[i].set(x, y, z); for (let k = 0; k < 5; k++) { const sp = Math.hypot(vx, vy, vz), d = y > .13 ? Math.exp(-.0125 * sp * h) : 1; vy -= 9.81 * h; vx *= d; vy *= d; vz *= d; x += vx * h; y += vy * h; z += vz * h; if (y < .112) { y = .112; if (vy < -1.1) { vy *= WX.wet ? -.5 : -.58; vx *= .84; vz *= .84; } else { vy = 0; const H = Math.hypot(vx, vz), n = Math.max(0, H - (WX.wet ? 1.35 + H * .13 : 1.9 + H * .16) * h); if (H > 0) { vx *= n / H; vz *= n / H; } } } if (Math.abs(x) > F.bx - .11) { x = Math.sign(x) * (F.bx - .11); vx *= -.62; } if (Math.abs(z) > F.bz - .11) { z = Math.sign(z) * (F.bz - .11); vz *= -.62; } } }
   }
   meet(p) { // first moment this player can reach the ball at playable height
     const P = this.path, sp = p.maxSpeed(true) * .94, top = p.team.recv === p ? p.air > this.clock ? 2.2 : 1.85 : 1.25; let hit = 45; for (let i = 0; i < 46; i++) { const q = P[i]; if (q.y > top) continue; if (Math.max(0, Math.hypot(q.x - p.pos.x, q.z - p.pos.z) - .5) / sp <= i * .1) { hit = i; break; } } this.meetT = hit * .1; return P[hit];

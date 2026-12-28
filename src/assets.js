@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WX } from './weather.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -188,13 +189,13 @@ export function makeAvatar({ body, head, tone, kit, number, name, size = S, look
   if (number) personal(x, size, { ...look, white: body === 'm301' });
   const map = ctex(c), n = (t) => A.tex[t];
   const mb = new THREE.MeshStandardMaterial({ map, normalMap: n(body + '_body_n'), roughness: .78, envMapIntensity: 1.3 });
-  const sweat = { value: .2 }; surface(mb, bodyMask(body, kit), sweat);
+  const sweat = { value: .2 }, mud = { value: new THREE.Vector3() }; /* legs, back, front */ surface(mb, bodyMask(body, kit), sweat, mud);
   const mh = new THREE.MeshStandardMaterial({ map: sharedHead(head, tone, look.hair, look.beard), normalMap: n(head + '_head_n'), roughness: .52, envMapIntensity: 1.3 });
-  surface(mh, headMask(head), sweat);
+  surface(mh, headMask(head), sweat, mud);
   const mats = [mb, mh]; if (head === 'm300') mats.push(new THREE.MeshStandardMaterial({ map: A.tex.hair, alphaTest: .4, side: THREE.DoubleSide, roughness: .8, color: look.hair === 'blond' ? new THREE.Color(5, 3, 1.3) : look.hair === 'red' ? new THREE.Color(3.4, 1.2, .5) : 0xffffff }));
   let mesh; root.traverse(o => { if (o.isSkinnedMesh) mesh = o; }); mesh.material = mats;
   root.scale.setScalar(.01);
-  return { root, mesh, uv: T.uv, bodyCanvas: c, bodyTex: map, headKey: [head, tone, look.hair, look.beard], headMat: mh, headCanvas: null, sweat };
+  return { root, mesh, uv: T.uv, bodyCanvas: c, bodyTex: map, headKey: [head, tone, look.hair, look.beard], headMat: mh, headCanvas: null, sweat, mud };
 }
 // masks: red = bare skin, green = hair, everything else is cloth
 const maskTex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; }, masks = {};
@@ -209,18 +210,23 @@ function headMask(head) {
   x.putImageData(im, 0, 0); return masks[key] = maskTex(c);
 }
 /** one shader for skin, hair and cloth: knit pattern and fuzz on fabric, warm shadow edge and sweat on skin, wet blood on both */
-function surface(m, mask, sweat) {
+function surface(m, mask, sweat, mud) {
   m.customProgramCacheKey = () => 'player'; m.onBeforeCompile = s => {
-    s.uniforms.uMask = { value: mask }; s.uniforms.uSweat = sweat;
+    s.uniforms.uMask = { value: mask }; s.uniforms.uSweat = sweat; s.uniforms.uMud = mud; s.uniforms.uWet = WX.uWet;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec4 vBP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBP=vec4(position,normal.z);');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-uniform sampler2D uMask;uniform float uSweat;float mSkin,mHair,mCloth;
+uniform sampler2D uMask;uniform float uSweat,uWet;uniform vec3 uMud;varying vec4 vBP;float mSkin,mHair,mCloth;
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
 ${FAB}`)
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 vec2 mk=texture2D(uMask,vMapUv).rg;mSkin=mk.r;mHair=mk.g;mCloth=1.-clamp(mSkin+mHair,0.,1.);
 roughnessFactor=mix(mix(.86,.8,mHair),mix(.56,.36,uSweat*(.35+.65*vn(vMapUv*46.)))+.1*(h21(floor(vMapUv*1400.))-.5),mSkin);
-{ vec3 bc = diffuseColor.rgb; float wet = smoothstep(.012,.03,bc.r)*(1.-smoothstep(.2,.34,bc.r))*(1.-smoothstep(.1,.24,max(bc.g,bc.b)/max(bc.r,.001)))*(1.-mHair); roughnessFactor = mix(roughnessFactor,mix(.24,.45,mCloth),wet); mCloth*=1.-wet*.8; }`)
+{ vec3 bc = diffuseColor.rgb; float wet = smoothstep(.012,.03,bc.r)*(1.-smoothstep(.2,.34,bc.r))*(1.-smoothstep(.1,.24,max(bc.g,bc.b)/max(bc.r,.001)))*(1.-mHair); roughnessFactor = mix(roughnessFactor,mix(.24,.45,mCloth),wet); mCloth*=1.-wet*.8; }
+{ diffuseColor.rgb*=1.-uWet*(.24*mCloth+.12*mHair);roughnessFactor=mix(roughnessFactor,.5,uWet*mCloth*.75);roughnessFactor=mix(roughnessFactor,.42,uWet*mHair);
+vec3 bp=vBP.xyz;float lg=1.-smoothstep(6.,104.,bp.y),bk=smoothstep(.15,-.55,vBP.w),fr=smoothstep(-.1,.6,vBP.w),up=smoothstep(178.,120.,bp.y);
+float am=uMud.x*lg*lg*1.5+uMud.y*bk*(.55+.45*up)+uMud.z*fr*(.6+.4*up);if(am>.01){vec2 q=vec2(bp.x+bp.z*.6,bp.y-bp.z*.5);float n=vn(q*.11)*.42+vn(q*.37)*.3+vn(q*1.15)*.2+vn(q*3.1)*.08;float e=.95-min(am,1.)*.36,mm=smoothstep(e-.05,e+.06,n+.12);mm=max(mm*.95,min(am,1.)*.16*smoothstep(.35,.7,n));
+diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.088,.057,.031),vec3(.05,.031,.017),vn(q*.8)),mm*.94);roughnessFactor=mix(roughnessFactor,mix(.85,.58,uWet),mm);mCloth*=1.-mm*.7;} }`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {float k=mCloth*(1.-smoothstep(13.,28.,length(vViewPosition)));if(k>.01){float e=.0016,h=folds(vMapUv);vec2 g=vec2(folds(vMapUv+vec2(e,0.))-h,folds(vMapUv+vec2(0.,e))-h)/e*.0062;normal=normalize(normal-(tbn[0]*g.x+tbn[1]*g.y)*k);diffuseColor.rgb*=1.-.13*k*(1.-smoothstep(.2,.9,h));}}
 { vec2 q=vMapUv*430.;float fw=max(fwidth(q.x),fwidth(q.y)),k=mCloth*(1.-smoothstep(.25,.75,fw));if(k>.01){vec2 a=vec2(q.x+floor(q.y)*.5,q.y);vec2 f=fract(a)-.5;float hole=smoothstep(.34,.16,length(f));diffuseColor.rgb*=1.-.22*k*hole;normal=normalize(normal+tbn*vec3(f*hole*1.1*k,0.));} }`)

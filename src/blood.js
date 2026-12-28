@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { rnd, clamp } from './util.js';
 import { ownHead } from './assets.js';
-const S = 1024;
+const S = 1024, RED = new THREE.Color(0x7a0408), MUD = new THREE.Color(0x3a2616), WATER = new THREE.Color(0x8b98a4);
 // coarse map of all blood on the pitch, read by the close-up grass blades (8 px per metre)
-const MW = 920, MH = 616; export const stain = new THREE.DataTexture(new Uint8Array(MW * MH), MW, MH, THREE.RedFormat); stain.magFilter = stain.minFilter = THREE.LinearFilter; stain.needsUpdate = true;
-function soak(x, z, r) { const X = (x + 57.5) * 8, Y = (z + 38.5) * 8, R = r * 8, d = stain.image.data; for (let j = Math.max(0, Math.floor(Y - R - 1)); j <= Math.min(MH - 1, Y + R + 1); j++) for (let i = Math.max(0, Math.floor(X - R - 1)); i <= Math.min(MW - 1, X + R + 1); i++) { const v = 255 * clamp(R + .7 - Math.hypot(i + .5 - X, j + .5 - Y), 0, 1); if (v > d[j * MW + i]) d[j * MW + i] = v; } stain.dirty = true; }
+const MW = 920, MH = 616; export const stain = new THREE.DataTexture(new Uint8Array(MW * MH * 2), MW, MH, THREE.RGFormat); stain.magFilter = stain.minFilter = THREE.LinearFilter; stain.needsUpdate = true;
+export function soak(x, z, r, ch = 0, add = 0) { const X = (x + 57.5) * 8, Y = (z + 38.5) * 8, R = r * 8, d = stain.image.data; for (let j = Math.max(0, Math.floor(Y - R - 1)); j <= Math.min(MH - 1, Y + R + 1); j++) for (let i = Math.max(0, Math.floor(X - R - 1)); i <= Math.min(MW - 1, X + R + 1); i++) { const v = 255 * clamp(R + .7 - Math.hypot(i + .5 - X, j + .5 - Y), 0, 1); const q = (j * MW + i) * 2 + ch; if (add) d[q] = Math.min(255, d[q] + v * add); else if (v > d[q]) d[q] = v; } if (add) stain.soft = true; else stain.dirty = true; } // ch 1: churned mud, it adds up
+export const mudAt = (x, z) => stain.image.data[(clamp((z + 38.5) * 8 | 0, 0, MH - 1) * MW + clamp((x + 57.5) * 8 | 0, 0, MW - 1)) * 2 + 1] / 255;
 function splat(size, kind, clean) {
   const c = document.createElement('canvas'); c.width = c.height = size; const x = c.getContext('2d'), m = size / 2;
   const blob = (px, py, r, n = 14, j = .35) => { x.beginPath(); for (let i = 0; i <= n; i++) { const a = i / n * 6.283, q = r * (1 - j / 2 + Math.random() * j); x[i ? 'lineTo' : 'moveTo'](px + Math.cos(a) * q, py + Math.sin(a) * q); } x.fill(); };
@@ -20,8 +21,9 @@ export class Blood {
     this.scale = 1; this.soakQ = []; this.stamps = Array.from({ length: 6 }, () => splat(256, 'splat', true)); this.litres = 0;
     // droplets
     const N = this.N = 2200; this.p = Array.from({ length: N }, () => ({ on: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: .01, t: 0 })); this.i = 0;
-    this.mat = new THREE.MeshPhysicalMaterial({ color: 0x7a0408, roughness: .2, clearcoat: 1, envMapIntensity: 1.2 });
+    this.mat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .2, clearcoat: 1, envMapIntensity: 1.2 });
     this.mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), this.mat, N); this.mesh.frustumCulled = false; this.initMist(scene); this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.mesh.castShadow = false; scene.add(this.mesh);
+    for (let i = 0; i < N; i++) this.mesh.setColorAt(i, RED);
     // ground decals: 4 splats, 2 pools, 2 scuffs in one atlas
     const at = document.createElement('canvas'); at.width = 2048; at.height = 1024; const x = at.getContext('2d'); for (let i = 0; i < 8; i++) x.drawImage(splat(512, i < 4 ? 'splat' : i < 6 ? 'pool' : 'scuff'), i % 4 * 512, (i / 4 | 0) * 512);
     const t = new THREE.CanvasTexture(at); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
@@ -41,13 +43,18 @@ export class Blood {
   burst(pos, dir, n, spd = 4) {
     if (n > 8) this.spray(pos, dir, 5 + n * .12);
     n = Math.round(n * 1.7 * this.scale); this.litres += n * .0009;
-    for (let k = 0; k < n; k++) { const p = this.p[this.i]; this.i = (this.i + 1) % this.N; const f = Math.random() ** 1.4 * spd; p.on = true; p.t = 0; p.x = pos.x + rnd(-.05, .05); p.y = pos.y + rnd(-.05, .05); p.z = pos.z + rnd(-.05, .05); p.vx = dir.x * f + rnd(-1.3, 1.3); p.vy = dir.y * f + rnd(-.2, 2.4); p.vz = dir.z * f + rnd(-1.3, 1.3); p.r = .0022 + Math.random() ** 4 * .0095; }
+    for (let k = 0; k < n; k++) { const p = this.p[this.i]; this.i = (this.i + 1) % this.N; const f = Math.random() ** 1.4 * spd; if (p.dirt) { p.dirt = false; this.mesh.setColorAt(this.i ? this.i - 1 : this.N - 1, RED); this.mesh.instanceColor.needsUpdate = true; } p.on = true; p.t = 0; p.x = pos.x + rnd(-.05, .05); p.y = pos.y + rnd(-.05, .05); p.z = pos.z + rnd(-.05, .05); p.vx = dir.x * f + rnd(-1.3, 1.3); p.vy = dir.y * f + rnd(-.2, 2.4); p.vz = dir.z * f + rnd(-1.3, 1.3); p.r = .0022 + Math.random() ** 4 * .0095; }
   }
   initMist(scene) { // short-lived soft spray
     const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); for (let i = 0; i < 420; i++) { const a = rnd(6.283), d = Math.random() ** .8 * 58, r = rnd(.5, 5) * (1 - d / 75); x.fillStyle = `rgba(255,255,255,${rnd(.05, .4) * (1 - d / 62)})`; x.beginPath(); x.arc(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, r, 0, 7); x.fill(); }
     const t = new THREE.CanvasTexture(c); this.mist = Array.from({ length: 48 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, color: 0x5a0408, transparent: true, depthWrite: false, opacity: 0 })); s.visible = false; s.v = new THREE.Vector3(); scene.add(s); return s; }); this.mi = 0;
   }
-  spray(pos, dir, n) { n = Math.round(n * Math.min(1.4, this.scale)); for (let k = 0; k < n; k++) { const s = this.mist[this.mi]; this.mi = (this.mi + 1) % this.mist.length; s.visible = true; s.t = 0; s.life = rnd(.22, .45); s.position.set(pos.x + rnd(-.05, .05), pos.y + rnd(-.04, .06), pos.z + rnd(-.05, .05)); const f = rnd(.6, 3.6); s.v.set(dir.x * f + rnd(-.6, .6), dir.y * f + rnd(0, .9), dir.z * f + rnd(-.6, .6)); s.r = rnd(.12, .3); s.material.rotation = rnd(6.28); } }
+  /** water and mud thrown up by boots and bodies */
+  dirt(pos, dir, n, spd = 2.5, mud = .5) {
+    for (let k = 0; k < n; k++) { const i = this.i, p = this.p[i]; this.i = (i + 1) % this.N; const f = Math.random() ** 1.3 * spd, m = Math.random() < mud; p.on = true; p.t = 0; p.dirt = true; p.x = pos.x + rnd(-.12, .12); p.y = Math.max(.03, pos.y); p.z = pos.z + rnd(-.12, .12); p.vx = dir.x * f + rnd(-.9, .9); p.vy = rnd(.5, 1) * f * .9 + .3; p.vz = dir.z * f + rnd(-.9, .9); p.r = .003 + Math.random() ** 3 * .011; this.mesh.setColorAt(i, m ? MUD : WATER); this.mesh.instanceColor.needsUpdate = true; }
+    if (n > 5) this.spray(pos, dir, Math.min(12, n * .3), mud > .6 ? 0x5a4a36 : 0xc4ced8, 1.5);
+  }
+  spray(pos, dir, n, col = 0x5a0408, op = .5) { if (col !== 0x5a0408) n = Math.max(1, n); else n = Math.round(n * Math.min(1.4, this.scale)); for (let k = 0; k < n; k++) { const s = this.mist[this.mi]; this.mi = (this.mi + 1) % this.mist.length; s.visible = true; s.material.color.set(col); s.op = op; s.t = 0; s.life = rnd(.22, .45); s.position.set(pos.x + rnd(-.05, .05), pos.y + rnd(-.04, .06), pos.z + rnd(-.05, .05)); const f = rnd(.6, 3.6); s.v.set(dir.x * f + rnd(-.6, .6), dir.y * f + rnd(0, .9), dir.z * f + rnd(-.6, .6)); s.r = rnd(.12, .3); s.material.rotation = rnd(6.28); } }
   /** paint wounds straight into the player's own textures */
   paint(av, region, size, n = 1, at, now) {
     if (!now) { for (let k = 0; k < n; k++) k ? this.soakQ.push({ t: k * .07 + rnd(.03), a: [av, region, size * (.75 + .1 * k), 1, at, true] }) : this.paint(av, region, size * .7, 1, at, true); return; } // stains spread over the first moments // at: hit point in bind pose (cm); splats go to the vertices around it
@@ -63,13 +70,13 @@ export class Blood {
   mud(av, region, n = 3) { const list = av.uv[region]; if (!list) return; const x = av.bodyCanvas.getContext('2d'); for (let k = 0; k < n * 14; k++) { const [u, v] = list[Math.random() * list.length | 0]; x.fillStyle = Math.random() < .5 ? `rgba(58,78,24,${rnd(.08, .3)})` : `rgba(74,50,26,${rnd(.1, .35)})`; x.beginPath(); x.ellipse(u * S, (1 - v) * S, rnd(2, 15), rnd(1, 6), rnd(3), 0, 7); x.fill(); } av.bodyTex.needsUpdate = true; }
   update(dt) {
     if (this.soakQ.length) { for (const q of this.soakQ) q.t -= dt; const i = this.soakQ.findIndex(q => q.t <= 0); if (i >= 0) this.paint(...this.soakQ.splice(i, 1)[0].a); }
-    for (const s of this.mist) if (s.visible) { s.t += dt; const k = s.t / s.life; if (k >= 1) { s.visible = false; continue; } s.v.multiplyScalar(Math.exp(-5 * dt)); s.v.y -= 2.4 * dt; s.position.addScaledVector(s.v, dt); s.scale.setScalar(s.r * (.6 + k * 1.5)); s.material.opacity = .5 * (1 - k) ** 1.4; }
+    for (const s of this.mist) if (s.visible) { s.t += dt; const k = s.t / s.life; if (k >= 1) { s.visible = false; continue; } s.v.multiplyScalar(Math.exp(-5 * dt)); s.v.y -= 2.4 * dt; s.position.addScaledVector(s.v, dt); s.scale.setScalar(s.r * (.6 + k * 1.5)); s.material.opacity = Math.min(1, s.op * (1 - k) ** 1.4); }
     const o = this.o; let any = false;
     this.p.forEach((p, i) => {
       if (!p.on) { if (p.was) { this.mesh.setMatrixAt(i, this.zero); p.was = false; any = true; } return; } any = true; p.was = true; p.t += dt; p.vy -= 9.81 * dt; const e = Math.exp(-1.1 * dt); p.vx *= e; p.vz *= e; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-      if (p.y < .015) { p.on = false; if (p.r > .006 || Math.random() < .14) this.decal(p.x, p.z, p.r * rnd(12, 28), Math.random() * 4 | 0, rnd(6.28), .9); return; }
+      if (p.y < .015) { p.on = false; if (p.dirt) return; if (p.r > .006 || Math.random() < .14) this.decal(p.x, p.z, p.r * rnd(12, 28), Math.random() * 4 | 0, rnd(6.28), .9); return; }
       const v = Math.hypot(p.vx, p.vy, p.vz); o.position.set(p.x, p.y, p.z); o.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz); const st = 1 + Math.min(1.1, v * .2); o.scale.set(p.r / Math.sqrt(st), p.r / Math.sqrt(st), p.r * st); o.updateMatrix(); this.mesh.setMatrixAt(i, o.matrix);
     }); if (any) this.mesh.instanceMatrix.needsUpdate = true; o.rotation.set(0, 0, 0);
-    for (const g of this.grow) { g.s += (g.to - g.s) * Math.min(1, dt * .35); this.setD(g.i, g.x, g.z, g.s, g.rot); if (g.s > (g.k || .2)) { g.k = g.s + .06; soak(g.x, g.z, g.s * .33); } } this.st = (this.st || 0) + dt; if (stain.dirty && this.st > .15) { this.st = 0; stain.dirty = false; stain.needsUpdate = true; } this.grow = this.grow.filter(g => g.to - g.s > .01);
+    for (const g of this.grow) { g.s += (g.to - g.s) * Math.min(1, dt * .35); this.setD(g.i, g.x, g.z, g.s, g.rot); if (g.s > (g.k || .2)) { g.k = g.s + .06; soak(g.x, g.z, g.s * .33); } } this.st = (this.st || 0) + dt; if (this.st > (stain.dirty ? .15 : 1.2) && (stain.dirty || stain.soft)) { this.st = 0; stain.dirty = stain.soft = false; stain.needsUpdate = true; } this.grow = this.grow.filter(g => g.to - g.s > .01);
   }
 }

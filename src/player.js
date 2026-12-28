@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { A } from './assets.js';
 import { ORDER, POS_BONES, applyFace } from './rig.js';
 import { Ragdoll } from './ragdoll.js';
+import { WX } from './weather.js';
 import { F, clamp, damp, angDiff, lerp, smooth, rnd } from './util.js';
 const LOCO = ['idle', 'walk', 'jog', 'run', 'sprint'], NAT = [0, 1.4, 2.4, 3.06, 5.83], POFF = { walk: 0, jog: -.503, run: .017, sprint: -.51, limpRun: .034 }; // clips start on different feet
 const q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), v = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
@@ -48,7 +49,7 @@ export class Player {
     const a = this.act, vl = this.vel;
     if (a) {
       a.t += dt * a.rate; const n = a.name;
-      if (n === 'slide') { const k = a.t < .75 ? .75 : 5; vl.multiplyScalar(Math.exp(-k * dt)); }
+      if (n === 'slide') { const k = a.t < .75 ? .75 - .3 * WX.wet : 5 - 1.6 * WX.wet; /* wet turf lets you slide further */ vl.multiplyScalar(Math.exp(-k * dt)); }
       else if (n === 'flykick') { if (a.t > .55) vl.multiplyScalar(Math.exp(-4 * dt)); }
       else if (n === 'cheerKnee') vl.multiplyScalar(Math.exp(-(a.t > .2 ? 1.5 : .2) * dt)); else if (n[0] === 'd') { if (a.t > .6) vl.multiplyScalar(Math.exp(-6 * dt)); }
       else if (a.getup) vl.set(0, 0, 0); else if (n === 'kick' || n === 'pass' || n === 'header') vl.multiplyScalar(Math.exp(-1.6 * dt)); else vl.multiplyScalar(Math.exp(-2.6 * dt));
@@ -68,7 +69,7 @@ export class Player {
     if (az < W && ax > F.hx + .3) { if (this.gk) this.pos.x = sx * (F.hx + .3); else { const front = ax - (F.hx - .1), rear = F.hx + F.goalD + .4 - ax, side = W - az; if (rear > 0) { if (front < rear && front < side) this.pos.x = sx * (F.hx + .3); else if (side < rear) this.pos.z = Math.sign(pz) * W; else this.pos.x = sx * (F.hx + F.goalD + .4); } } }
   }
   anim(dt, ball, near) {
-    if (this.gone || dt <= 0) return; const ac = this.ac; if (near) { this.mimic(dt); this.av.sweat.value = damp(this.av.sweat.value, clamp(.2 + (1 - this.stam) * .9, 0, 1), .3, dt); }
+    if (this.gone || dt <= 0) return; const ac = this.ac; if (near) { this.mimic(dt); this.av.sweat.value = damp(this.av.sweat.value, clamp(.2 + (1 - this.stam) * .9 + WX.wet, 0, 1), .3, dt); }
     if (this.state === 'rag' || this.state === 'out') {
       const r = this.rag; if (r.still < 1.2 || this.state === 'rag') r.step(dt); this.pos.set(r.r[0].x, 0, r.r[0].z); this.root.rotation.set(0, this.yaw, 0); this.place(r.pose(this.yaw)); this.mix(dt); return;
     }

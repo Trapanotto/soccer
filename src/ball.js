@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { F, clamp } from './util.js';
+import { WX } from './weather.js';
 const R = .112, g = 9.81;
 function ballMaps() {
   const W = 1024, H = 512, c = document.createElement('canvas'), b = document.createElement('canvas'); c.width = b.width = W; c.height = b.height = H;
@@ -31,7 +32,7 @@ export class Ball {
       const sp = v.length(); v.y -= g * dt;
       const air = p.y > R + .02; if (air) { v.multiplyScalar(Math.exp(-.0125 * sp * dt)); a.crossVectors(this.spin, v).multiplyScalar(.0048 * dt); v.add(a); this.spin.multiplyScalar(Math.exp(-.35 * dt)); }
       p.addScaledVector(v, dt);
-      if (p.y < R) { p.y = R; if (v.y < -1.1) { ev.bounce?.(-v.y); v.y *= -.58; v.x *= .84; v.z *= .84; this.bounced++; } else { v.y = 0; const h = Math.hypot(v.x, v.z), nh = Math.max(0, h - (1.9 + h * .16) * dt); if (h > 0) { v.x *= nh / h; v.z *= nh / h; } } this.spin.set(v.z / R, 0, -v.x / R).multiplyScalar(.12); }
+      if (p.y < R) { p.y = R; if (v.y < -1.1) { ev.bounce?.(-v.y); v.y *= WX.wet ? -.5 : -.58; v.x *= .84; v.z *= .84; this.bounced++; } else { v.y = 0; const h = Math.hypot(v.x, v.z), nh = Math.max(0, h - (WX.wet ? 1.35 + h * .13 : 1.9 + h * .16) * dt); if (h > 0) { v.x *= nh / h; v.z *= nh / h; } } this.spin.set(v.z / R, 0, -v.x / R).multiplyScalar(.12); }
       this.collide(ev);
     }
     if (this.held) { this.px = p.x; this.inGoal = false; }
