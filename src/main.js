@@ -59,9 +59,10 @@ function dropBlobs() { let i = 0; const put = (x, y, z, s) => { const k = clamp(
   i = 0; for (const p of match.all) { if (p.gone || p.state !== 'play' || p.root.position.distanceToSquared(camera.position) > 3600) continue; for (const a of [.72, 2.45, 4.1]) { o3.position.set(p.pos.x, .007, p.pos.z); o3.rotation.y = a; o3.scale.set(.62, 1, 1.75); o3.updateMatrix(); if (i < 72) long.setMatrixAt(i++, o3.matrix); } } o3.rotation.y = 0; long.count = i; long.instanceMatrix.needsUpdate = true; }
 
 let league = false; // is the running match a league match?
+function weather([sky, wx]) { const wet = wx === 'regen'; stadium.weather(sky, wet); G.wx = (sky === 'nacht' ? 'Nachtspiel' : 'Abendspiel') + (wet ? ' im Regen' : ''); sound.rain(wet); bloom.strength = sky === 'nacht' ? wet ? .24 : .2 : .13; long.material.opacity = stadium.longK; }
 function newMatch() {
   league = cfg.mode === 'liga' && !q.has('demo') && (!G.manual || G.liga); const club = league ? nextClub() : CLUBS[cfg.diff < .4 ? 0 : cfg.diff < .8 ? 2 : 5]; dropKits([club.kit.id, club.gkKit.id]);
-  const [sky, wx] = league ? club.wx : [cfg.sky, cfg.wx], wet = wx === 'regen'; stadium.weather(sky, wet); G.wx = (sky === 'nacht' ? 'Nachtspiel' : 'Abendspiel') + (wet ? ' im Regen' : ''); sound.rain(wet); bloom.strength = sky === 'nacht' ? wet ? .24 : .2 : .13; long.material.opacity = stadium.longK;
+  weather(league ? club.wx : [cfg.sky, cfg.wx]);
   if (match) for (const p of match.all) { p.root.removeFromParent(); p.av.bodyTex.dispose(); if (p.av.headCanvas) p.av.headMat.map.dispose(); p.av.mesh.material.forEach(m => m.dispose()); p.av.mesh.skeleton.dispose(); }
   blood.clear(); blood.litres = 0; blood.scale = cfg.blood; match = G.match = new Match({ scene, stadium, ball, blood, sound, hud }, league ? Object.assign(Object.create(cfg), { diff: club.diff, aggr: club.aggr, tough: club.tough }) : cfg, club, league ? season.out : []); stadium.away(...club.fans); match.events(stadium.nets); match.bot = q.has('demo'); hud.names(match); hud.score(match);
   match.onBrutal = (a, v, s) => { G.slow = 1; G.slowT = 0; G.vic = v; G.att = a; const mx = (a.pos.x + v.pos.x) / 2, mz = (a.pos.z + v.pos.z) / 2; G.slowA = foulAngle(a, v, mx, mz); };
@@ -103,7 +104,7 @@ function nav(dx, dy) { // arrow keys and d-pad in the menus
 }
 addEventListener('keydown', e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code]; if (d) nav(...d); });
 const syncs = [], save = () => { try { localStorage.blutgraetsche = JSON.stringify(cfg); } catch { } syncs.forEach(f => f()); }, setVol = v => { cfg.vol = v; sound.volume(v); }; let lastVol = cfg.vol || .8; setVol(cfg.vol);
-document.querySelectorAll('[data-k]').forEach(g => { const k = g.dataset.k; g.querySelectorAll('button').forEach(b => { const v = JSON.parse(b.dataset.v), set = () => g.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', JSON.parse(o.dataset.v) === cfg[k])); b.onclick = () => { cfg[k] = v; if (k === 'vol') { if (v) lastVol = v; setVol(v); } save(); }; syncs.push(set); set(); }); });
+document.querySelectorAll('[data-k]').forEach(g => { const k = g.dataset.k; g.querySelectorAll('button').forEach(b => { const v = JSON.parse(b.dataset.v), set = () => g.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', JSON.parse(o.dataset.v) === cfg[k])); b.onclick = () => { cfg[k] = v; if (k === 'vol') { if (v) lastVol = v; setVol(v); } if ((k === 'sky' || k === 'wx') && G.mode === 'menu') weather([cfg.sky, cfg.wx]); save(); }; syncs.push(set); set(); }); });
 
 const INTRO = 4.2, ahead = new THREE.Vector3(), keep = new THREE.Vector3(); let camYaw = Math.PI, hurt = 0, brk = 0;
 function cameras(dt, real) {

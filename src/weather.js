@@ -15,7 +15,7 @@ export class Rain {
       vertexShader: `attribute vec4 ofs;uniform float uT,uPix,uK;uniform vec3 uC,uB;varying float vA;varying vec2 vU;
       void main(){vec3 v=vec3(1.5+.5*sin(uT*.31),-8.2-1.6*ofs.w,.7);vec3 p=mod(ofs.xyz*uB+v*uT-uC,uB)-.5*uB+uC;vec3 e=p-uC;float edge=1.-smoothstep(.36,.5,max(abs(e.x)/uB.x,abs(e.z)/uB.z));
       vec3 q=p-v*.021*position.y;float d=distance(q,cameraPosition);vec3 s=normalize(cross(v,q-cameraPosition));float w=max(.0016,d*uPix*.62);q+=s*w*position.x;vU=vec2(position.x,position.y);
-      vA=edge*uK*clamp(.0016/w*2.2,.16,1.)*smoothstep(.5,1.6,d)*(.55+.45*ofs.w);gl_Position=p.y<.02?vec4(2.,2.,2.,1.):projectionMatrix*viewMatrix*vec4(q,1.);}`,
+      vA=edge*uK*clamp(.0016/w*2.2,.16,1.)*smoothstep(1.3,3.4,d)*(.55+.45*ofs.w);gl_Position=p.y<.02?vec4(2.,2.,2.,1.):projectionMatrix*viewMatrix*vec4(q,1.);}`,
       fragmentShader: 'uniform float uLit;varying float vA;varying vec2 vU;void main(){float a=vA*(1.-vU.x*vU.x)*(1.-.75*vU.y);gl_FragColor=vec4(vec3(.72,.79,.9)*uLit,min(a*.62,.6));}' })); m.frustumCulled = false; m.renderOrder = 5; m.u = u; this.g.add(m); return m;
   }
   splashes(n) { // a flat ring and an upright crown for every drop, each cycle somewhere else

@@ -99,7 +99,7 @@ vec2 ripple(vec2 p){vec2 g=vec2(0.);for(int k=0;k<2;k++){vec2 q=p*(k==0?5.3:8.1)
       .replace('#include <project_vertex>', 'vec4 mvPosition=viewMatrix*vec4(transformed,1.);gl_Position=h<.004?vec4(2.,2.,2.,1.):projectionMatrix*mvPosition;')
       .replace('#include <worldpos_vertex>', '#if defined(USE_ENVMAP)||defined(USE_SHADOWMAP)\nvec4 worldPosition=vec4(transformed,1.);\n#endif');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCol;varying float vBl;uniform float uWet;').replace('#include <color_fragment>', 'diffuseColor.rgb=vCol;')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(mix(roughness,.42,uWet),.35,vBl);').replace('#include <normal_fragment_begin>', 'vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;');
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(mix(roughness,.6,uWet),.35,vBl);').replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular*=1.-.82*uWet*(1.-vBl);reflectedLight.indirectSpecular*=1.-.55*uWet;').replace('#include <normal_fragment_begin>', 'vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;');
   };
   const blades = new THREE.Mesh(bg, bm); blades.frustumCulled = false; blades.receiveShadow = true; blades.visible = false; scene.add(blades);
 
