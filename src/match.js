@@ -151,13 +151,13 @@ export class Match {
   loft(d) { return lerp(.8, .5, smooth(10, 28, d)); }
   passSpeed(d) { return clamp(Math.sqrt(58 + 6.8 * d), 8.5, 23.5); }
   lead(p, m) { let x = m.pos.x, z = m.pos.z; for (let i = 0; i < 3; i++) { const d = Math.hypot(x - p.pos.x, z - p.pos.z), T = .1 + d / (this.passSpeed(d) * .82); x = m.pos.x + m.vel.x * T * .9; z = m.pos.z + m.vel.z * T * .9; } const lx = x - m.pos.x, lz = z - m.pos.z, k = Math.min(1, 5.5 / (Math.hypot(lx, lz) || 1)); x = m.pos.x + lx * k; z = m.pos.z + lz * k; /* he comes to meet the ball, so a few metres in front of him are enough */ return V(clamp(x, -51, 51), 0, clamp(z, -33, 33)); }
-  pass(p, to, lob, mate, high, roll) { // high: the ball arrives at head height
+  pass(p, to, lob, mate, high, roll, f = 1) { // high: the ball arrives at head height
     if (lob && mate && !high) { let x = mate.pos.x, z = mate.pos.z; for (let i = 0; i < 3; i++) { const d = Math.hypot(x - p.pos.x, z - p.pos.z), T = .2 + Math.sqrt(2 * d * Math.tan(this.loft(d)) / 9.81), run = Math.min(T * .75, 9 / Math.max(1, Math.hypot(mate.vel.x, mate.vel.z))); x = mate.pos.x + mate.vel.x * run + p.team.dir * .8; z = mate.pos.z + mate.vel.z * run; } to = V(clamp(x, -50, 50), 0, clamp(z, -32, 32)); }
     const t = p.team; t.recv = mate || null; const b = this.ball; p.want.set(0, 0, 0); p.face = undefined; const at = Math.atan2(to.x - p.pos.x, to.z - p.pos.z); p.yaw += angDiff(p.yaw, at) * .75;
     p.do(roll ? 'roll' : lob ? 'kick' : 'pass', { fire: roll ? .4 : lob ? .2 : .1, fn: () => { b.held = false;
       const dx = to.x - b.pos.x, dz = to.z - b.pos.z, d = Math.max(2, Math.hypot(dx, dz)), err = (1 - p.skill) * .16 * (1 + p.legs) * (p === this.active && !this.bot ? .15 : 1.3 - .7 * this.skillOf(t)), an = Math.atan2(dx, dz) + rnd(-err, err); let v;
       if (lob) { const th = high ? .52 : this.loft(d), s = (high ? d / Math.cos(th) * Math.sqrt(4.905 / Math.max(1, d * Math.tan(th) - 1.95)) : Math.sqrt(9.81 * d / Math.sin(2 * th))) * (1 + d * .0042); if (high && mate) mate.air = this.clock + 2.2; v = V(Math.sin(an) * s * Math.cos(th), s * Math.sin(th), Math.cos(an) * s * Math.cos(th)); }
-      else { const s = this.passSpeed(d); v = V(Math.sin(an) * s, .25, Math.cos(an) * s); }
+      else { const s = this.passSpeed(d) * f; v = V(Math.sin(an) * s, .25, Math.cos(an) * s); }
       b.kick(v, null, p); p.yaw = an; this.sound.at(this.ball.pos).kick(lob ? .45 : .18); if (mate && mate.team.id === 0 && mate.up && !mate.gk) { this.active = mate; this.switchCool = .5; }
     } });
   }
@@ -176,16 +176,26 @@ export class Match {
   }
   lane(a, b, team) { let m = 9; const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz || 1; for (const o of team.players) if (o.up) { const k = ((o.pos.x - a.x) * dx + (o.pos.z - a.z) * dz) / L; if (k < .06 || k > 1.02) continue; m = Math.min(m, Math.hypot(a.x + dx * k - o.pos.x, a.z + dz * k - o.pos.z) / (.5 + k)); } return m; }
   // can anybody step into a ground pass? worst time margin (opponent minus ball) along the way, scaled to read like metres
-  passLane(a, to, team) {
-    const dx = to.x - a.x, dz = to.z - a.z, d = Math.hypot(dx, dz) || 1, sp = this.passSpeed(d) * .88; let m = 9;
+  passLane(a, to, team, f = 1) {
+    const dx = to.x - a.x, dz = to.z - a.z, d = Math.hypot(dx, dz) || 1, sp = this.passSpeed(d) * .88 * f; let m = 9;
     for (const o of team.players) if (o.up) { const ox = o.pos.x + o.vel.x * .2, oz = o.pos.z + o.vel.z * .2; for (let k = .12; k <= 1.01; k += .11) { const e = (Math.max(0, Math.hypot(a.x + dx * k - ox, a.z + dz * k - oz) - .75) / 6.3 + .3 - d * k / sp) * 4.5 + 1; if (e < m) m = e; } } return Math.max(0, m);
+  }
+  /** the user's pass to m: which spot around him and which pace gets past the opponents? */
+  thread(p, m) {
+    const op = this.opp(p.team), c = this.lead(p, m), dx = c.x - p.pos.x, dz = c.z - p.pos.z, d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d; let best = null;
+    for (const [s, a] of [[0, 0], [1.8, 0], [-1.8, 0], [3.6, 0], [-3.6, 0], [0, -3], [2, -2.5], [-2, -2.5]]) for (const f of [1, 1.22]) {
+      const to = V(clamp(c.x - uz * s + ux * a, -51, 51), 0, clamp(c.z + ux * s + uz * a, -33, 33)), e = Math.hypot(to.x - p.pos.x, to.z - p.pos.z); if (e < 3) continue;
+      const T = e / (this.passSpeed(e) * .85 * f) + .1, run = Math.max(0, Math.hypot(to.x - m.pos.x - m.vel.x * .25, to.z - m.pos.z - m.vel.z * .25) - .8) / 6; if (run > T + .1) continue; // he has to be there in time
+      const ln = this.passLane(p.pos, to, op, f), v = Math.min(ln, 2.6) - (Math.abs(s) + Math.abs(a)) * .07 - (f > 1 ? .25 : 0); if (!best || v > best.v) best = { v, to, ln, f };
+    }
+    return best || { v: 0, to: c, ln: this.passLane(p.pos, c, op), f: 1 };
   }
   bestPass(p, dir, cone = .45) {
     let best = null; const t = p.team, op = this.opp(t); for (const m of t.players) {
-      if (m === p || !m.up || m.act?.getup) continue; const dx = m.pos.x - p.pos.x, dz = m.pos.z - p.pos.z, d = Math.hypot(dx, dz); if (d < 4 || d > 45) continue; const to = this.lead(p, m), ln = this.passLane(p.pos, to, op), [, od] = this.near(m, op, 12); let s;
-      if (dir) { const c = (dx * dir.x + dz * dir.z) / d; if (c < cone) continue; const a = Math.acos(Math.min(1, c)) / .3; s = 8 - a * a * 1.5 - Math.abs(d - 15) * .05 + Math.min(ln, 3) * 1.1 + Math.min(od, 6) * .2 - (m.gk ? 4 : 0) + (m === this.aimMate ? .8 : 0); } // where the stick points counts most, and the ring does not jump about
+      if (m === p || !m.up || m.act?.getup) continue; const dx = m.pos.x - p.pos.x, dz = m.pos.z - p.pos.z, d = Math.hypot(dx, dz); if (d < 4 || d > 45 || dir && (dx * dir.x + dz * dir.z) / d < cone) continue; const th = dir ? this.thread(p, m) : null, to = th?.to || this.lead(p, m), ln = th ? th.ln : this.passLane(p.pos, to, op), [, od] = this.near(m, op, 12); let s;
+      if (dir) { const c = (dx * dir.x + dz * dir.z) / d, a = Math.acos(clamp(c, -1, 1)) / .3; s = 8 - a * a * 1.5 - Math.abs(d - 15) * .05 + Math.min(ln, 2) * 1.6 - (ln < .8 ? 2.5 : 0) + Math.min(od, 6) * .2 - (m.gk ? 4 : 0) + (m === this.aimMate ? .8 : 0); } // where the stick points counts most, and the ring does not jump about
       else { const prog = dx * t.dir; s = prog * (t.id && !this.bot ? .15 + .14 * this.skillOf(t) : .17) + Math.min(od, 8) * .4 + Math.min(ln, 3) * 1.1 - Math.abs(d - 15) * .06 - (m.gk ? 5 : 0) - m.legs * 2; if (Math.abs(m.pos.x - t.dir * 52) < 20) s += 1.2; }
-      if (!best || s > best.s) best = { mate: m, s, to, ln, d };
+      if (!best || s > best.s) best = { mate: m, s, to, ln, d, f: th?.f };
     } return best || (dir && cone > 0 ? this.bestPass(p, dir, -.6) : null); // nobody in front: the nearest thing to the wanted direction instead of a ball into nowhere
   }
 
@@ -230,7 +240,7 @@ export class Match {
     if (own && p.free && p.queued) { const k = p.queued; p.queued = null; if (this.clock - k.at < .45) k.fn(); } // pressed a moment too early still counts
     this.aimShot = own && inp.shootHeld && Math.hypot(F.hx * t.dir - p.pos.x, p.pos.z) < 40 ? { z: zA(), pow: clamp(pow, .12, 1) } : null;
     const act = (fn) => { if (own && p.free) fn(); else if (!theirs) p.queued = { at: this.clock, fn: () => { if (p === this.active && p.free) fn(); } }; };
-    if (inp.pass) { if (theirs) { if (p.free && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2.6) this.tackle(p); } else act(() => { const m = this.bestPass(p, aim); m ? this.pass(p, m.to, false, m.mate) : this.pass(p, V(p.pos.x + aim.x * 14, 0, p.pos.z + aim.z * 14), false); }); }
+    if (inp.pass) { if (theirs) { if (p.free && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2.6) this.tackle(p); } else act(() => { const m = this.bestPass(p, aim); m ? this.pass(p, m.to, false, m.mate, 0, false, m.f) : this.pass(p, V(p.pos.x + aim.x * 14, 0, p.pos.z + aim.z * 14), false); }); }
     if (inp.lob) act(() => { const c = this.crossTo(p, aim); if (c) return this.pass(p, c.to, true, c.mate, 1); const m = this.bestPass(p, aim); m ? this.pass(p, m.to.addScaledVector(V(t.dir, 0, 0), 2), true, m.mate) : this.pass(p, V(p.pos.x + aim.x * 26, 0, p.pos.z + aim.z * 26), true); });
     if (rel) act(() => this.shoot(p, clamp(pow, .12, 1), zA()));
     if (p.free && !own || p.free && (inp.elbow || inp.fly)) { if (inp.slide && !own) this.slide(p, mv ? aim : null); else if (inp.elbow) this.strike(p); else if (inp.fly) this.fly(p, mv ? aim : null); }
@@ -360,7 +370,7 @@ export class Match {
   chase(p, k) { const q = this.predict(p), dx = q.x - p.pos.x, dz = q.z - p.pos.z, d = Math.hypot(dx, dz) || 1, sp = p.maxSpeed(d > 2.5) * k; p.want.set(dx / d * Math.min(sp, d * 5), 0, dz / d * Math.min(sp, d * 5)); }
   go(p, x, z, sprint, slow = 1) { const dx = clamp(x, -54, 54) - p.pos.x, dz = clamp(z, -35.5, 35.5) - p.pos.z, d = Math.hypot(dx, dz); if (d < .5) { p.want.set(0, 0, 0); return; } const sp = p.maxSpeed(sprint) * slow, s = Math.min(sp, d * 1.6); p.want.set(dx / d * s, 0, dz / d * s); }
   plan(dt) {
-    const fast = this.bot ? 1 : .84 + .2 * this.cfg.diff, men = this.teams.map(t => this.fit(t).length); for (const t of this.teams) { const extra = 1 + clamp((men[1 - t.id] - men[t.id] - 1) * .025, 0, .08); t.heat = Math.max(0, (t.heat || 0) - dt * .05); for (const p of t.players) p.fast = (t.id ? fast : 1) * extra; } // the smaller side runs for its life
+    const fast = this.bot ? 1 : .84 + .2 * this.cfg.diff + Math.max(0, this.cfg.diff - .5) * .1, men = this.teams.map(t => this.fit(t).length); for (const t of this.teams) { const extra = 1 + clamp((men[1 - t.id] - men[t.id] - 1) * .025, 0, .08); t.heat = Math.max(0, (t.heat || 0) - dt * .05); for (const p of t.players) p.fast = (t.id ? fast : 1) * extra; } // the smaller side runs for its life
     for (const t of this.teams) { t.att = (t.att ?? .5) + ((this.ball.lastTeam === t ? 1 : 0) - (t.att ?? .5)) * Math.min(1, dt * .75); t.deep = 20; for (const o of this.opp(t).players) if (o.up && !o.gk) t.deep = Math.min(t.deep, o.pos.x * t.dir); }
     this.track(); const b = this.ball; for (const t of this.teams) this.boxRuns(t); for (const t of this.teams) { const own = b.owner?.team === t; t.c = []; if (!own) { t.c = t.players.filter(p => p.up && !p.gk && !p.act?.getup && (this.bot || p !== this.active)).map(p => [p, b.owner ? Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) + p.legs * 4 : this.eta(p) * 7 + p.legs * 2]).sort((x, y) => x[1] - y[1]).slice(0, 2).map(x => x[0]); if (b.owner && b.owner.gk && b.held) t.c = []; } if (b.owner && b.owner.team !== t) t.recv = null; if (t.recv && (!t.recv.up || b.shot || !b.owner && b.free < -.3 && (t.recv.gk || Math.hypot(b.vel.x, b.vel.z) < 1.5))) t.recv = null; }
   }
@@ -412,7 +422,7 @@ export class Match {
     if (Math.abs(p.pos.z) > 31) az -= Math.sign(p.pos.z) * .7; let burst = 1;
     if (t.id && !this.bot && no && nd < 2.5 && !(p.dodge > 0) && this.clock > (p.dodgeC || 0) && Math.random() < dt * (no.act?.name === 'slide' ? 7 : no.act?.tk ? 1.6 : 3) * D) { p.dodge = .5; p.dodgeC = this.clock + 3 - 1.4 * D; p.dodgeS = Math.sign((no.pos.z - p.pos.z) * dx + (no.pos.x - p.pos.x) * p.pos.z) > 0 ? -1 : 1; b.safe = Math.max(b.safe || 0, this.clock + .22); this.sound.at(b.pos).touch(); } // a feint: cuts away from the man in front of him, the better the side the more often
     if ((p.dodge = (p.dodge || 0) - dt) > 0) { const s = p.dodgeS, x = dx / d, z = -p.pos.z / d; ax = x * .55 - z * s; az = z * .55 + x * s; if (Math.abs(p.pos.z + az * 3) > 32) az *= -.3; burst = 1.12; }
-    const l = Math.hypot(ax, az) || 1; p.face = undefined; const sp = p.maxSpeed(nd > 3 || Math.random() < .7) * .97 * (.92 + .08 * D) * burst; if (t.id && nd < 3.4 && p.think > .06 && Math.random() < dt * 3.2 * D) p.think = 0; /* sees him coming and gets rid of the ball in time */ p.want.set(ax / l * sp, 0, az / l * sp);
+    const l = Math.hypot(ax, az) || 1; p.face = undefined; const sp = p.maxSpeed(nd > 3 || Math.random() < .7) * .97 * (.92 + .08 * D) * burst; if (t.id && nd < 3.4 && p.think > .06 && Math.random() < dt * (2 + 4 * D) * D) p.think = 0; /* sees him coming and gets rid of the ball in time */ p.want.set(ax / l * sp, 0, az / l * sp);
     this.carry = this.carrier === p ? this.carry + dt : 0; this.carrier = p; if (p.think > 0) return; p.think = rnd(.14, .34) + (1 - D) * .2; if (this.stT < .3) return;
     const lane = this.lane(p.pos, V(gx, 0, clamp(p.pos.z * .1, -2, 2)), op), ang = Math.abs(p.pos.z) / Math.max(4, Math.abs(dx));
     if (d < 29 && ang < 1.5) { const want = smooth(33, 14, d) * (.6 + .6 * D) * (lane > .8 ? 1.3 : .5) + (d < 13 ? .5 : 0); if (Math.random() < want) { const g = op.players.find(q => q.gk && q.up), side = g ? -Math.sign(g.pos.z - p.pos.z * .12 || rnd(-1, 1)) : 1; return this.shoot(p, clamp(rnd(.3, .72) + d * .006, .25, .86), side * rnd(1.6, 3.2)); } }
