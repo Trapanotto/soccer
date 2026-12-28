@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blutgrätsche</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23c1121f'/></svg>">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/jsm/"}}</script></head>
+<body><canvas id="c"></canvas>
+<div id="hud">
+  <div id="score"><i class="k0"></i><b id="n0"></b><strong><span id="s0">0</span><em>:</em><span id="s1">0</span></strong><b id="n1"></b><i class="k1"></i><time id="clock">00:00</time></div>
+  <div id="feed" aria-live="polite"></div>
+  <div id="card"><span id="pn"></span><div><p><b id="pname"></b><small id="inj"></small></p><div class="br"><i id="hp"></i></div><div class="br s"><i id="st"></i></div></div></div>
+  <div id="pow"><i id="powf"></i></div><canvas id="radar" width="210" height="136"></canvas>
+</div>
+<div id="arrow"></div><div id="big"></div><div id="rep">Wiederholung<small>Pass-Taste überspringt</small></div><div id="wipe"></div>
+<section id="menu" class="scr"><h1>Blut&shy;grätsche</h1><p class="sub">Elf gegen elf. Kein Schiedsrichter. Wer liegen bleibt, fehlt.</p>
+  <div class="tabs" role="group" aria-label="Spielart"><button data-t="liga">Liga</button><button data-t="frei">Freundschaftsspiel</button><button data-t="set">Einstellungen</button></div>
+  <div class="opts" data-p="liga" id="ladder"></div>
+  <div class="opts" data-p="frei" hidden>
+    <div data-k="diff" role="group" aria-label="Gegner"><span>Gegner</span><button data-v="0.25">Kreisliga</button><button data-v="0.55">Profi</button><button data-v="0.95">Weltklasse</button></div>
+    <div data-k="aggr" role="group" aria-label="Brutalität"><span>Brutalität</span><button data-v="0.25">ruppig</button><button data-v="0.6">brutal</button><button data-v="1.2">Gemetzel</button></div>
+  </div>
+  <div class="opts" data-p="set" hidden>
+    <div data-k="half" role="group" aria-label="Halbzeit"><span>Halbzeit</span><button data-v="90">1:30 min</button><button data-v="150">2:30 min</button><button data-v="300">5 min</button></div>
+    <div data-k="slowmo" role="group" aria-label="Foul-Zeitlupe"><span>Foul-Zeitlupe</span><button data-v="true">an</button><button data-v="false">aus</button></div>
+    <div data-k="blood" role="group" aria-label="Blut"><span>Blut</span><button data-v="1">normal</button><button data-v="1.7">viel</button><button data-v="0">aus</button></div>
+    <div data-k="replay" role="group" aria-label="Tor-Wiederholung"><span>Tor-Wiederholung</span><button data-v="true">an</button><button data-v="false">aus</button></div>
+    <div data-k="vol" role="group" aria-label="Ton"><span>Ton</span><button data-v="0.8">normal</button><button data-v="0.3">leise</button><button data-v="0">aus</button></div>
+  </div>
+  <button id="go" class="go">Anpfiff</button>
+  <dl><div><dt>W A S D</dt><dd>Laufen</dd></div><div><dt>Shift</dt><dd>Sprint</dd></div><div><dt>J</dt><dd>Pass, ohne Ball: sauberes Tackling</dd></div><div><dt>K halten</dt><dd>Schuss</dd></div><div><dt>L</dt><dd>Flanke</dd></div><div><dt>Q</dt><dd>Spieler wechseln</dd></div><div class="r"><dt>Leertaste</dt><dd>Grätsche (ohne Ball)</dd></div><div class="r"><dt>F</dt><dd>Ellbogen, Kopfstoß</dd></div><div class="r"><dt>E</dt><dd>Sprungtritt</dd></div><div><dt>C</dt><dd>Kamera</dd></div><div><dt>Esc</dt><dd>Pause</dd></div><div><dt>M</dt><dd>Ton</dd></div></dl>
+</section>
+<section id="pause" class="scr"><h2 id="ptitle">Pause</h2><table id="pstats"></table><p id="pnote"></p><div class="row"><button id="resume" class="go">Weiter</button><button id="quit">Hauptmenü</button></div></section>
+<div id="load"><h1>Blut&shy;grätsche</h1><div class="lb"><i id="bar"></i></div><p id="lt">Spieler ziehen sich um</p></div>
+<script>for (const n of ['error', 'unhandledrejection']) addEventListener(n, e => { if (!window.G?.ready) document.querySelector('#lt').textContent = 'Start fehlgeschlagen: ' + (e.reason?.message || e.message || 'Skript nicht geladen') + '. Nötig sind WebGL 2 und ein aktueller Browser.'; }, true);</script>
+<script type="module" src="src/main.js"></script></body></html>

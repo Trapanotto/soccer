@@ -1,0 +1,16 @@
+import { F } from './util.js';
+const $ = s => document.querySelector(s);
+export class Hud {
+  constructor() { this.rad = $('#radar').getContext('2d'); this.feedQ = []; }
+  score(m) { $('#s0').textContent = m.teams[0].score; $('#s1').textContent = m.teams[1].score; const e = $('#score'); e.classList.remove('pop'); void e.offsetWidth; e.classList.add('pop'); }
+  names(m) { $('#n0').textContent = m.teams[0].short; $('#n1').textContent = m.teams[1].short; document.documentElement.style.setProperty('--yel', m.teams[1].color); }
+  feed(t, hot) { const f = $('#feed'), d = document.createElement('div'); d.textContent = t; if (hot) d.className = 'hot'; f.append(d); while (f.children.length > 3) f.firstChild.remove(); setTimeout(() => d.classList.add('bye'), 4200); setTimeout(() => d.remove(), 4900); }
+  big(t, sub, s) { const b = $('#big'); b.innerHTML = ''; const h = document.createElement('b'), p = document.createElement('span'); h.textContent = t; p.textContent = sub || ''; b.append(h, p); b.classList.remove('on'); void b.offsetWidth; b.classList.add('on'); clearTimeout(this.bt); this.bt = setTimeout(() => b.classList.remove('on'), s * 1000); }
+  tick(m) {
+    const tot = Math.min(45, m.time / m.cfg.half * 45) + (m.half - 1) * 45, mm = Math.floor(tot), ss = Math.floor((tot - mm) * 60); const c = `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`; if (c !== this.lc) $('#clock').textContent = this.lc = c;
+    const p = m.active; if (p) { if (this.lp !== p) { this.lp = p; $('#pn').textContent = p.num; $('#pname').textContent = p.name; } $('#hp').style.transform = `scaleX(${Math.max(0, p.health / 100)})`; $('#st').style.transform = `scaleX(${p.stam})`; $('#card').classList.toggle('hurt', p.legs > .3 || p.health < 45); $('#inj').textContent = p.legs > .55 ? 'Bein kaputt' : p.legs > .25 ? 'humpelt' : p.health < 45 ? 'blutet stark' : ''; }
+    const pw = m.pow || 0; $('#pow').style.opacity = pw > .02 ? 1 : 0; $('#powf').style.transform = `scaleX(${pw})`; $('#powf').style.background = pw > .88 ? '#ff3b30' : '#fff';
+    const x = this.rad, W = 210, H = 136, k = 1.85, X = v => W / 2 + v * k, Y = v => H / 2 + v * k; x.clearRect(0, 0, W, H); x.fillStyle = 'rgba(8,14,10,.55)'; x.fillRect(X(-F.hx), Y(-F.hz), 2 * F.hx * k, 2 * F.hz * k); x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1; x.strokeRect(X(-F.hx), Y(-F.hz), 2 * F.hx * k, 2 * F.hz * k); x.beginPath(); x.moveTo(X(0), Y(-F.hz)); x.lineTo(X(0), Y(F.hz)); x.stroke(); x.beginPath(); x.arc(X(0), Y(0), 9.15 * k, 0, 7); x.stroke(); for (const s of [-1, 1]) x.strokeRect(s < 0 ? X(-52.5) : X(36), Y(-20.16), 16.5 * k, 40.32 * k);
+    for (const p of m.all) { if (p.gone) continue; const px = X(p.pos.x), py = Y(p.pos.z); if (p.state !== 'play') { x.strokeStyle = '#ff2b2b'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(px - 3, py - 3); x.lineTo(px + 3, py + 3); x.moveTo(px + 3, py - 3); x.lineTo(px - 3, py + 3); x.stroke(); continue; } x.fillStyle = p.team.color; x.beginPath(); x.arc(px, py, p === m.active ? 4 : 2.8, 0, 7); x.fill(); if (p.gk) { x.strokeStyle = '#111'; x.lineWidth = 1.6; x.stroke(); } if (p === m.active) { x.strokeStyle = '#e0142c'; x.lineWidth = 2; x.stroke(); } } x.fillStyle = '#ff7a1a'; x.beginPath(); x.arc(X(m.ball.pos.x), Y(m.ball.pos.z), 2.4, 0, 7); x.fill();
+  }
+}
