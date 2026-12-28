@@ -245,4 +245,16 @@ export function ownHead(av) {
   const c = cv(S); c.getContext('2d').drawImage(headBase(...av.headKey), 0, 0);
   av.headCanvas = c; av.headMat.map = ctex(c); av.headMat.needsUpdate = true; return c;
 }
+const near3 = (av, part, x, y, z) => av.uv[part].reduce((b, v) => { const d = (v[2] - x) ** 2 + (v[3] - y) ** 2 + (v[4] - z) ** 2; return d < b[0] ? [d, v] : b; }, [1e9])[1], px = v => [((v[0] % 1) + 1) % 1 * S, (1 - ((v[1] % 1) + 1) % 1) * S];
+/** a healed wound across brow, cheek, nose or chin, with the marks of the stitches; k picks which one */
+const SCARS = [[[-6.5, 169.5, 7.5], [-3.5, 173.5, 9]], [[5.5, 164, 8.5], [3, 158.5, 10]], [[-2, 167.5, 12], [2, 165.5, 12]], [[-5.5, 161, 8.5], [-3, 157, 9.5]], [[2.5, 175, 9], [6, 170.5, 7.5]]];
+export function scar(av, k) {
+  const c = ownHead(av), x = c.getContext('2d'), [a, b] = SCARS[k % SCARS.length], p = px(near3(av, 'face', ...a)), q = px(near3(av, 'face', ...b)), dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy); if (l < 6 || l > 260) return; const nx = -dy / l, ny = dx / l, at = t => { const w = Math.sin(t * 7 + k) * 2.4; return [p[0] + dx * t + nx * w, p[1] + dy * t + ny * w]; };
+  const line = (w, s) => { x.strokeStyle = s; x.lineWidth = w; x.beginPath(); for (let i = 0; i <= 14; i++) x.lineTo(...at(i / 14)); x.stroke(); }; x.save(); x.lineCap = x.lineJoin = 'round'; x.filter = 'blur(2px)'; line(12, 'rgba(120,34,34,.5)'); x.filter = 'blur(.7px)'; line(4.6, 'rgba(238,176,164,.95)'); line(1.5, 'rgba(92,22,24,.75)');
+  for (let i = 1; i < 8; i++) { const [X, Y] = at(i / 8), h = 7 + i % 2 * 2; x.strokeStyle = 'rgba(70,24,24,.6)'; x.lineWidth = 1.7; x.beginPath(); x.moveTo(X - nx * h, Y - ny * h); x.lineTo(X + nx * h, Y + ny * h); x.stroke(); } x.restore(); av.headMat.map.needsUpdate = true;
+}
+/** back from injury: a white dressing round the knee */
+export function bandage(av, side) {
+  const x = av.bodyCanvas.getContext('2d'), k = av.bodyCanvas.width / S, list = [...av.uv[side + 'thigh'], ...av.uv[side + 'shin']].filter(v => v[3] > 45 && v[3] < 56); x.save(); for (const v of list) { const [X, Y] = px(v); x.fillStyle = '#e9e5da'; x.beginPath(); x.arc(X * k, Y * k, 12 * k, 0, 7); x.fill(); } x.strokeStyle = 'rgba(120,112,98,.4)'; x.lineWidth = 1.4 * k; for (const v of list) { if (Math.random() > .4) continue; const [X, Y] = px(v); x.beginPath(); x.moveTo((X - 13) * k, (Y - 4) * k); x.lineTo((X + 13) * k, (Y + 4) * k); x.stroke(); } x.restore(); av.bodyTex.needsUpdate = true;
+}
 export function resetAvatar() {}

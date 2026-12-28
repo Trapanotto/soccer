@@ -34,3 +34,7 @@ table{border-collapse:collapse;font-size:18px;font-variant-numeric:tabular-nums}
 
 /* results over a moving pitch: a denser scrim than the menu */
 #pause{background:linear-gradient(90deg,rgba(8,10,11,.95) 0,rgba(8,10,11,.88) 46%,rgba(8,10,11,.2) 86%)}
+/* the referee's state of mind under the score, and a mark on whoever the other side is hunting */
+#ref{position:absolute;top:62px;left:26px;font-size:13px;line-height:22px;padding:0 10px;background:rgba(11,13,14,.72);transition:opacity .25s}#ref:empty{display:none}.cine #ref,.replay #ref{opacity:0}
+#card.hunted{border-left-color:var(--red)}#card.hunted::after{content:'Gejagt';font:700 14px/1 var(--cond);color:#fff;background:var(--red);padding:4px 8px;align-self:center}
+.scr>*{flex-shrink:0}.sub{max-width:56ch}@media(max-height:940px){#menu{gap:14px}#menu h1{font-size:clamp(48px,8.6vw,104px)}#ladder li{padding:3px 12px 3px 0}}@media(max-height:760px){#menu{gap:9px;padding-top:2vh;padding-bottom:2vh}#menu h1{font-size:clamp(40px,6vw,72px)}#menu .opts{min-height:0;gap:4px}}

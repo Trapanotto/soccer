@@ -7,7 +7,7 @@ import { F, clamp, damp, angDiff, lerp, smooth, rnd } from './util.js';
 const LOCO = ['idle', 'walk', 'jog', 'run', 'sprint'], NAT = [0, 1.4, 2.4, 3.06, 5.83], POFF = { walk: 0, jog: -.503, run: .017, sprint: -.51, limpRun: .034 }; // clips start on different feet
 const q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), v = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
 const nv = () => new THREE.Vector3(), nq = () => new THREE.Quaternion(), H = nv(), K = nv(), An = nv(), Tg = nv(), U = nv(), W1 = nv(), W2 = nv(), N = nv(), qa = nq(), qb = nq(), qf = nq(), qp = nq(), r1 = nq(), r2 = nq();
-export const ACT = { kick: .6, pass: .42, slide: 1.28, elbow: .58, headbutt: .55, flykick: 1, header: .8, diveL: 1.7, diveR: 1.7, getupBack: 1.65, getupFront: 1.65, stagger: .75, cheer: 6, cheer2: 4.2, cheerKnee: 3, cheerFist: 1.5, cheerUp: 1.7, sad: 3.8, bent: 3.5, roll: .95 };
+export const ACT = { kick: .6, pass: .42, slide: 1.28, elbow: .58, headbutt: .55, flykick: 1, header: .8, diveL: 1.7, diveR: 1.7, getupBack: 1.65, getupFront: 1.65, stagger: .75, cheer: 6, cheer2: 4.2, cheerKnee: 3, cheerFist: 1.5, cheerUp: 1.7, sad: 3.8, bent: 3.5, roll: .95, shove: .62, card: 1.8, blow: 1.1 };
 
 export class Player {
   constructor(info, team, scene, av) {
@@ -23,7 +23,7 @@ export class Player {
   fullReset() { this.health = 100; this.legs = 0; this.bleed = 0; this.out = false; this.gone = false; this.root.visible = true; this.stam = 1; this.reset(); }
   reset() { this.act = null; this.state = 'play'; this.vel.set(0, 0, 0); this.want.set(0, 0, 0); this.blend = 0; this.actW = 0; this.lean = 0; this.pitch = 0; this.grudge = null; this.grudgeT = 0; this.queued = null; this.ge = null; this.lookT = 0; this.cool = 0; this.hold = 0; this.think = Math.random() * .3; this.run = null; this.charge = 0; this.root.rotation.set(0, this.yaw || 0, 0); }
   get free() { return this.state === 'play' && !this.act; }
-  get up() { return this.state === 'play' && !this.gone; }
+  get up() { return this.state === 'play' && !this.gone && !this.leave; } // leave: sent off, on his way out
   get fwd() { return v.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
   do(name, data = {}) { this.save(); this.blend = 1; this.blendRate = name === 'kick' || name === 'pass' ? 12 : 9; this.actW = 1; this.act = { name, t: 0, dur: ACT[name], rate: 1, ...data, done: {} }; }
   maxSpeed(sprint) { const l = 1 - .55 * clamp(this.legs, 0, 1); return (this.fast || 1) * (sprint ? lerp(6.6, 8.4 * this.pace, smooth(0, .35, this.stam)) : 5.1) * l * (.85 + .15 * this.health / 100); }
