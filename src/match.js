@@ -5,6 +5,13 @@ import { makeAvatar, A } from './assets.js';
 import { CLUBS, BENCH } from './league.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), t1 = V(), t2 = V(), t3 = V();
+// closest points of two segments; returns the distance, leaves the points in sA and sB
+const sA = V(), sB = V(), u1 = V(), u2 = V(), u3 = V();
+function segs(p1, q1, p2, q2) {
+  u1.copy(q1).sub(p1); u2.copy(q2).sub(p2); u3.copy(p1).sub(p2); const a = u1.lengthSq() || 1e-9, e = u2.lengthSq() || 1e-9, f = u2.dot(u3), c = u1.dot(u3), b = u1.dot(u2), n = a * e - b * b;
+  let s = n > 1e-9 ? clamp((b * f - c * e) / n, 0, 1) : 0, t = (b * s + f) / e; if (t < 0) { t = 0; s = clamp(-c / a, 0, 1); } else if (t > 1) { t = 1; s = clamp((b - c) / a, 0, 1); }
+  sA.copy(p1).addScaledVector(u1, s); sB.copy(p2).addScaledVector(u2, t); return sA.distanceTo(sB);
+}
 export const KITS = {
   home: { id: 'h', shirt: '#dcdcd6', alt: '#15161a', trim: '#b3122a', shorts: '#17181c', socks: '#dcdcd6', ink: '#15161a', shortInk: '#ffffff', pattern: 'pin' },
   gkH: { long: true, glove: '#f4f4f0', glove2: '#15161a', id: 'gh', shirt: '#2fbf5b', alt: '#0e3d20', trim: '#0e3d20', shorts: '#0e3d20', socks: '#2fbf5b', ink: '#07210f', shortInk: '#ffffff', pattern: '' },
@@ -71,7 +78,7 @@ export class Match {
     for (const p of this.all) if (p !== this.active || !live || this.bot || this.state === 'goal' && p === this.scorer) this.ai(p, dt, live);
     for (const p of this.all) { p.move(dt); this.action(p, dt); this.downed(p, dt); }
     if (this.guard) { this.guard -= dt; if (this.guard <= 0 || b.owner !== this.kicker || Math.hypot(b.pos.x, b.pos.z) > 2.5) this.guard = 0; else for (const p of this.teams[1 - this.kickTeam].players) { const r = Math.hypot(p.pos.x, p.pos.z); if (r < 9.3 && p.up) p.pos.multiplyScalar(9.3 / Math.max(r, .1)); } }
-    this.separate(dt);
+    this.separate(dt); this.bodies();
     const n = Math.max(1, Math.ceil(dt / .006)); this.possess(dt); for (let i = 0; i < n; i++) b.step(dt / n, this.ev);
     if (b.held && b.owner) this.holdBall(b.owner);
     if (b.shot && !b.shot.wide && this.state === 'play' && Math.abs(b.pos.x) > F.hx + .2) { b.shot.wide = 1; if (Math.abs(b.pos.z) < F.goalW + 1.9 && b.pos.y < F.goalH + 1.4) { this.sound.ooh(); this.hud.feed(pick(['Knapp vorbei!', 'Haarscharf daneben!', 'Das war eng!'])); this.stadium.excite = Math.max(this.stadium.excite, .5); } }
@@ -237,7 +244,8 @@ export class Match {
     if (a.fire && !a.done.f && T >= a.fire) { a.done.f = 1; if (a.any) a.fn(); else if (b.owner === p || (!b.owner && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 1.4 && b.pos.y < 1.4)) { p.holding = false; a.fn(); } }
     if (a.tgt?.up && T < a.at) { // close the distance so that bone meets bone
       const o = a.tgt, dx = o.pos.x - p.pos.x, dz = o.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1, k = clamp(dt / Math.max(dt, a.at - T), 0, 1); if (d < 5) { const e = clamp((d - a.reach) * k, -.09, .16); p.pos.x += dx / d * e; p.pos.z += dz / d * e; p.yaw += angDiff(p.yaw, Math.atan2(dx, dz)) * Math.min(1, dt * 14); } }
-    const s = Math.sin(p.yaw), c = Math.cos(p.yaw), hit = (x, z, r, type) => { const lx = x - p.pos.x, lz = z - p.pos.z, ll = lx * lx + lz * lz || 1; for (const o of this.all) { if (o === p || a.done[o.name] || o.gone || o.state === 'out') continue; if (o.team === p.team && !(o.state === 'play')) continue; const k = clamp(((o.pos.x - p.pos.x) * lx + (o.pos.z - p.pos.z) * lz) / ll, .3, 1); if (Math.hypot(o.pos.x - p.pos.x - lx * k, o.pos.z - p.pos.z - lz * k) < r) { a.done[o.name] = 1; if (o.team === p.team) { if (type !== 'slide' || b.owner === o || !this.bot && (o === this.active || p === this.active) || Math.random() < .75) continue; } this.hit(p, o, type); } } };
+    const s = Math.sin(p.yaw), c = Math.cos(p.yaw), hit = (x, z, r, type) => { const lx = x - p.pos.x, lz = z - p.pos.z, ll = lx * lx + lz * lz || 1; for (const o of this.all) { if (o === p || a.done[o.name] || o.gone || o.state === 'out') continue; if (o.team === p.team && !(o.state === 'play')) continue; const k = clamp(((o.pos.x - p.pos.x) * lx + (o.pos.z - p.pos.z) * lz) / ll, .3, 1); if (Math.hypot(o.pos.x - p.pos.x - lx * k, o.pos.z - p.pos.z - lz * k) < r) { a.done[o.name] = 1; if (o.team === p.team) { if (type !== 'slide' || b.owner === o || !this.bot && (o === this.active || p === this.active) || Math.random() < .75) continue; } if (type === 'slide' && o.state === 'play') (a.near ??= []).push({ o, t: T }); else this.hit(p, o, type); } } };
+    if (a.near?.length) this.slideIn(p, a, dt);
     if (a.name === 'slide') {
       if (T > .05 && T < .85) { const fx = p.pos.x + s * .85, fz = p.pos.z + c * .85; hit(fx, fz, .62, 'slide');
         if (!a.done.ball && b.pos.y < .7 && !b.held && Math.hypot(b.pos.x - fx, b.pos.z - fz) < .75) { a.done.ball = 1; const o = b.owner; if (o && o.team === p.team) return; b.kick(V(s * 8 + rnd(-2, 2), rnd(.5, 2), c * 8 + rnd(-2, 2)), null, p); b.free = .15; if (o) o.cool = .6; this.sound.at(this.ball.pos).kick(.3); } }
@@ -248,20 +256,35 @@ export class Match {
     else if (a.name === 'flykick' && T > .12 && T < .62) hit(p.pos.x + s * .75, p.pos.z + c * .75, .7, 'flykick');
     else if (a.name === 'flykick' && T > .6) { p.fall(p.vel.clone().setY(-2.2), .9); p.downT = .5; p.pooled = true; p.blendRate = 24; const R = p.rag; for (const i of [10, 11, 13, 14]) R.v[i].y += .9; } // nobody lands a flying kick on his feet: hip and back take it
   }
-  hit(p, o, type) {
+  /** he is going to be hit: the slide closes in, and the foul happens when the boot really meets a leg */
+  slideIn(p, a, dt) {
+    const leg = p.capsules(); a.near = a.near.filter(n => {
+      const o = n.o; if (!o.up) return false; const q = o.capsules(); let d = 9, L = 'L', at = null; for (const i of [3, 5]) for (const j of [3, 5]) { const e = segs(leg[i].a, leg[i].b, q[j].a, q[j].b) - (i === 5 ? .02 : 0); if (e < d) { d = e; L = j === 3 ? 'L' : 'R'; at = sB.clone(); u1.copy(sB).sub(sA); } }
+      const w = a.t - n.t; if (d < .15 || w > .24) { const k = o.team === p.team ? .8 : .55; this.hit(p, o, 'slide', L, at); p.vel.multiplyScalar(k); return false; } // the leg takes the speed out of the slide
+      const l = Math.hypot(u1.x, u1.z) || 1, m = Math.min(.09, Math.max(0, d - .1) * clamp(dt / Math.max(dt, .2 - w), 0, 1)); p.pos.x += u1.x / l * m; p.pos.z += u1.z / l * m; return true;
+    });
+  }
+  /** who is in whose way: everybody close to a falling or lying player becomes an obstacle for his ragdoll */
+  bodies() {
+    for (const o of this.all) { if (o.state !== 'rag' || o.gone) continue; const R = o.rag; R.obs.length = 0; if (R.still > 1.2) continue; for (const p of this.all) { if (p === o || p.gone) continue; const dx = p.pos.x - o.pos.x, dz = p.pos.z - o.pos.z; if (dx * dx + dz * dz < 3.6) R.obs.push(...p.capsules()); } }
+    const b = this.ball, B = b.pos; if (b.held || B.y > .7) return; // the ball rolls off bodies instead of into them
+    for (const o of this.all) { if (o.state === 'play' || o.gone) continue; const dx = o.pos.x - B.x, dz = o.pos.z - B.z; if (dx * dx + dz * dz > 1.7) continue; for (const c of o.capsules()) { segs(B, B, c.a, c.b); u1.copy(B).sub(sB); const r = b.r + c.r, d = u1.length(); if (d >= r || d < 1e-4) continue; u1.divideScalar(d); if (u1.y < .5) u1.setY(0).normalize(); B.addScaledVector(u1, Math.min(r - d, .05)); const n = b.vel.dot(u1); if (n < 0) b.vel.addScaledVector(u1, -n * 1.35); } }
+  }
+  hit(p, o, type, side, at) {
     const s = Math.sin(p.yaw), c = Math.cos(p.yaw), rx = p.vel.x - o.vel.x, rz = p.vel.z - o.vel.z, rel = Math.hypot(rx, rz), behind = o.vel.x * s + o.vel.z * c > 2 || Math.cos(o.yaw - p.yaw) > .5;
     let sev = { slide: .3, elbow: .46, headbutt: .55, flykick: .6 }[type] + rel / 22 + (behind ? .1 : 0) + rnd(-.1, .22); if (o.state === 'rag') sev *= .7; sev = clamp(sev, .15, 1.3);
     const B = this.blood, b = this.ball, dir = V(s, .35, c), user = p === this.active || o === this.active; p.team.stats.fouls++; p.fouls = (p.fouls || 0) + 1; const learnt = this.rookie !== undefined && p === this.active && !this.bot && o.team !== p.team; if (learnt) this.rookie = undefined; const had = b.owner === o; if (had) { b.owner = null; if (b.held) { b.held = false; o.holding = false; } b.vel.set(o.vel.x * .9 + rnd(-3, 3), rnd(.5, 2), o.vel.z * .9 + rnd(-3, 3)); b.free = 0; } // the ball runs on, it is not a present for the fouler
     o.team.heat = Math.min(4, (o.team.heat || 0) + sev); p.act && (p.act.done.any = 1);
     const dmg = sev * 31 / o.tough; o.health -= dmg; o.bleed = Math.min(1, o.bleed + sev * .5); let pos = V(), hurtLeg = null;
-    if (type === 'slide') { const L = Math.random() < .5 ? 'L' : 'R'; o.bonePos(L + '_Calf', pos); pos.y = Math.max(.15, pos.y - .15); o.legs = Math.min(1, o.legs + sev * .3); const X = L === 'L' ? 11.5 : -11.5; B.paint(o.av, L === 'L' ? 'lshin' : 'rshin', 80 + sev * 90, 2 + sev * 3, [X, 30, 6]); B.paint(o.av, L === 'L' ? 'lshin' : 'rshin', 60, 1 + sev * 2); if (sev > .6) B.paint(o.av, L === 'L' ? 'lthigh' : 'rthigh', 60 + sev * 40, 1 + sev); hurtLeg = L; B.burst(pos, dir, 14 + sev * 60, 3 + sev * 3); B.paint(p.av, 'rshin', 90, 2); }
+    if (type === 'slide') { const L = side || (Math.random() < .5 ? 'L' : 'R'); if (at) pos.copy(at); else { o.bonePos(L + '_Calf', pos); pos.y = Math.max(.15, pos.y - .15); } o.legs = Math.min(1, o.legs + sev * .3); const X = L === 'L' ? 11.5 : -11.5; B.paint(o.av, L === 'L' ? 'lshin' : 'rshin', 80 + sev * 90, 2 + sev * 3, [X, 30, 6]); B.paint(o.av, L === 'L' ? 'lshin' : 'rshin', 60, 1 + sev * 2); if (sev > .6) B.paint(o.av, L === 'L' ? 'lthigh' : 'rthigh', 60 + sev * 40, 1 + sev); hurtLeg = L; B.burst(pos, dir, 14 + sev * 60, 3 + sev * 3); B.paint(p.av, 'rshin', 90, 2); }
     else { o.bonePos('Head', pos); pos.y += .02; pos.x -= s * .1; pos.z -= c * .1; const m = Math.random() < .5 ? -1 : 1; B.paint(o.av, 'face', 110 + sev * 130, 2 + sev * 2, Math.random() < .55 ? [0, 164, 13] : [m * 4, 171, 9]); B.paint(o.av, 'torso', 50 + sev * 70, 2 + sev * 4, [rnd(-6, 6), 141, 12]); B.burst(pos, dir, 26 + sev * 90, 3.5 + sev * 3); B.paint(p.av, type === 'elbow' ? 'rarm' : type === 'headbutt' ? 'face' : 'rshin', 90, 2); if (type === 'flykick') B.paint(o.av, 'torso', 130, 2, [rnd(-5, 5), 130, 13]); }
     this.sound.at(o.pos).crunch(sev); this.sound.at(o.pos).scream(sev); this.stadium.excite = Math.max(this.stadium.excite, sev * .8); this.sound.roar(clamp((sev - .45) * .5, 0, .35), .5 + sev * .6);
     const ko = o.health <= 0 || sev > 1.15 && Math.random() < .22; this.shake = Math.max(this.shake || 0, user ? sev * .5 : sev * .2);
+    o.jolt(s * (type === 'slide' ? -1.5 : 3 + sev * 3), c * (type === 'slide' ? -1.5 : 3 + sev * 3)); if (type !== 'slide') p.jolt(-s * 1.5, -c * 1.5);
     if (!ko && sev < .42 && type === 'slide' && Math.random() < .4 && o.state === 'play') this.stagger(o); else {
       this.hitstop = Math.max(this.hitstop || 0, .03 + sev * .04); const vel = o.vel.clone(); if (o.state !== 'rag') o.fall(vel, 1 + sev * 1.7); o.downT = Math.max(o.downT, 1 + sev * 1.7); const R = o.rag, I = (i, x, y, z) => R.v[i].add(t1.set(x, y, z)), k = 2 + rel * .42 + sev * 1.6;
       if (type === 'slide') { const F1 = hurtLeg === 'L' ? [11, 10, 14, 13] : [14, 13, 11, 10], g2 = rnd(.3, .6); I(F1[0], s * k * 1.35, 1.7 + sev * 2.6, c * k * 1.35); I(F1[1], s * k * .8, 1.2 + sev, c * k * .8); I(F1[2], s * k * g2, 1 + sev * g2, c * k * g2); I(F1[3], s * k * g2 * .6, .6 + sev * .5, c * k * g2 * .6); R.guard = F1[0]; I(1, -s * 1.2, .8 + sev, -c * 1.2); I(0, 0, 1.2 + sev * 1.5, 0); I(2, -s * 1.5, .5, -c * 1.5); const tw = rnd(-2, 2); I(3, c * tw, 0, -s * tw); I(6, -c * tw, 0, s * tw); }
-      else { R.guard = 2; const h = type === 'flykick' ? .75 : 1; I(2, s * k * .8 * h, .3 + sev * .3, c * k * .8 * h); for (const i of [1, 3, 6]) I(i, s * k * (type === 'flykick' ? 1 : .55), .2 + sev * .4, c * k * (type === 'flykick' ? 1 : .55)); I(0, s * k * (type === 'flykick' ? .9 : .25), .6, c * k * (type === 'flykick' ? .9 : .25)); const tw = rnd(1, 3) * (Math.random() < .5 ? -1 : 1); I(3, c * tw, 0, -s * tw); I(6, -c * tw, 0, s * tw); }
+      else { R.guard = 2; R.knee = [rnd(.12, .22), rnd(.12, .22)]; const h = type === 'flykick' ? .75 : 1; I(2, s * k * .8 * h, .3 + sev * .3, c * k * .8 * h); for (const i of [1, 3, 6]) I(i, s * k * (type === 'flykick' ? 1 : .55), .2 + sev * .4, c * k * (type === 'flykick' ? 1 : .55)); I(0, s * k * (type === 'flykick' ? .9 : .25), .6, c * k * (type === 'flykick' ? .9 : .25)); const tw = rnd(1, 3) * (Math.random() < .5 ? -1 : 1); I(3, c * tw, 0, -s * tw); I(6, -c * tw, 0, s * tw); }
       o.pooled = false; R.dead = o.koed || ko; p.look = o; p.lookT = rnd(1.6, 2.6);
     }
     if (ko && !o.koed) { o.koed = true; p.team.stats.ko++; p.kos = (p.kos || 0) + 1; this.regroup(o.team); }
@@ -275,7 +298,9 @@ export class Match {
     if (p.koed) { if (p.rag.still > .6 || p.downT < -3) { p.state = 'out'; p.out = true; if (p.gk) this.keeperFor(p.team); } } else if (p.downT <= 0 && p.rag.still > .15 || p.downT < -3) p.getUp();
   }
   separate(dt) {
-    const A2 = this.all; for (let i = 0; i < A2.length; i++) { const a = A2[i]; if (!a.up) continue; for (let j = i + 1; j < A2.length; j++) { const b = A2[j]; if (!b.up) continue; const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d2 = dx * dx + dz * dz; if (d2 > .36 || d2 < 1e-6) continue; const d = Math.sqrt(d2), m = (.6 - d) * .5, nx = dx / d, nz = dz / d; if (a.act?.name === 'slide' || b.act?.name === 'slide') continue; a.pos.x -= nx * m; a.pos.z -= nz * m; b.pos.x += nx * m; b.pos.z += nz * m;
+    for (const o of this.all) { if (o.gone || o.up || o.rag.t < .5) continue; const h = o.rag.p[1], g = o.rag.p[0]; for (const p of this.all) { if (!p.up || p.act?.name === 'slide' || p.act?.getup || p.act?.name === 'flykick') continue; const lx = h.x - g.x, lz = h.z - g.z, k = clamp(((p.pos.x - g.x) * lx + (p.pos.z - g.z) * lz) / (lx * lx + lz * lz || 1), -.9, 1.35), dx = p.pos.x - g.x - lx * k, dz = p.pos.z - g.z - lz * k, d = Math.hypot(dx, dz); if (d > .42 || d < 1e-3) { continue; }
+      const sp = Math.hypot(p.vel.x, p.vel.z), m = (.42 - d) * Math.min(1, dt * 14); p.pos.x += dx / d * m; p.pos.z += dz / d * m; if (sp > 4.5 && p.trip !== o) { p.trip = o; if (p.free && Math.random() < .1) { p.fall(p.vel.clone().multiplyScalar(.8).setY(.9), .7); p.pooled = true; this.sound.at(p.pos).thud(4); this.hud.feed(`${p.name} stolpert über ${o.name}.`); if (this.ball.owner === p) { const b = this.ball; b.owner = null; b.held = false; p.holding = false; b.vel.copy(p.vel); } } else p.jolt(p.vel.x * .3, p.vel.z * .3); } } } // round the bodies on the ground, or over them
+    const A2 = this.all; for (let i = 0; i < A2.length; i++) { const a = A2[i]; if (!a.up) continue; for (let j = i + 1; j < A2.length; j++) { const b = A2[j]; if (!b.up) continue; const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d2 = dx * dx + dz * dz; if (d2 > .36 || d2 < 1e-6) continue; const d = Math.sqrt(d2), m = (.6 - d) * .5, nx = dx / d, nz = dz / d; if (a.act?.name === 'slide' || b.act?.name === 'slide') continue; { const r = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz; if (r > .4 && a.team !== b.team && !a.act && !b.act) { const k = r * .22; a.vel.x -= nx * k; a.vel.z -= nz * k; b.vel.x += nx * k; b.vel.z += nz * k; const j = Math.min(2.6, r * .5); a.jolt(-nx * j, -nz * j); b.jolt(nx * j, nz * j); if (r > 2.2 && (this.shoveT || 0) < this.clock) { this.shoveT = this.clock + .25; this.sound.at(a.pos).thud(1.5 + r * .35); } } } // shoulder against shoulder: both feel it a.pos.x -= nx * m; a.pos.z -= nz * m; b.pos.x += nx * m; b.pos.z += nz * m;
       const rv = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz; if (rv > 6.8 && a.team !== b.team && this.state === 'play') { const w = Math.hypot(a.vel.x, a.vel.z) > Math.hypot(b.vel.x, b.vel.z) ? b : a; if (w.free && Math.random() < .5) { this.sound.at(w.pos).thud(5); if (rv > 9.5 && Math.random() < .5) { w.fall(w.vel.clone().add(t1.set(nx * (w === b ? 3 : -3), .8, nz * (w === b ? 3 : -3))), .8); w.pooled = true; } else this.stagger(w); if (this.ball.owner === w) { const b = this.ball; b.owner = null; b.held = false; w.holding = false; b.vel.copy(w.vel); } } } } }
   }
 

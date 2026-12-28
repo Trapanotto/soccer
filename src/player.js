@@ -16,7 +16,7 @@ export class Player {
     for (const k in A.clips) { if (k.startsWith('fan') || k === 'sit' || k === 'crouch') continue; const a = this.mixer.clipAction(A.clips[k]); a.play(); a.enabled = true; a.setEffectiveWeight(0); a.paused = true; this.ac[k] = a; }
     this.pos = this.root.position; this.vel = new THREE.Vector3(); this.want = new THREE.Vector3(); this.rag = new Ragdoll(); this.saved = {}; for (const n of ORDER) this.saved[n] = { q: new THREE.Quaternion(), p: new THREE.Vector3() };
     this.clean = {}; for (const n of ORDER) this.clean[n] = { q: this.b[n].quaternion.clone(), p: this.b[n].position.clone() };
-    this.face3 = { blink: 0, pain: 0, effort: 0, shout: 0 }; this.nextBlink = rnd(4); this.lock = [{ on: 0, p: new THREE.Vector3() }, { on: 0, p: new THREE.Vector3() }];
+    this.face3 = { blink: 0, pain: 0, effort: 0, shout: 0 }; this.nextBlink = rnd(4); this.lock = [0, 1].map(() => ({ on: 0, st: 0, yaw: 0, fy: 0, p: new THREE.Vector3(), f: new THREE.Vector3() }));
     this.phase = Math.random(); this.idleT = rnd(10); this.w = [1, 0, 0, 0, 0]; this.lookAt = null; this.fullReset();
   }
   fullReset() { this.health = 100; this.legs = 0; this.bleed = 0; this.out = false; this.gone = false; this.root.visible = true; this.stam = 1; this.reset(); }
@@ -34,6 +34,13 @@ export class Player {
     const r = this.rag, back = r.faceUp; this.yaw = back ? r.headDir + Math.PI : r.headDir; this.root.rotation.set(0, this.yaw, 0); this.place(r.pose(this.yaw)); this.save();
     this.state = 'play'; this.vel.set(0, 0, 0); this.do(back ? 'getupBack' : 'getupFront', { rate: 1 - .3 * clamp(this.legs, 0, 1), getup: true }); this.blend = 1; this.blendRate = 3.2; this.actW = 1;
   }
+  /** the body as capsules, for whoever falls against it */
+  capsules() {
+    const n0 = this.act?.name, low = n0 === 'slide' || n0 === 'flykick' ? this.vel : (this.vLow ??= new THREE.Vector3()).copy(this.vel).multiplyScalar(.12); /* a runner's leg stands on the turf, it does not plough */ const C = this.caps ??= Array.from({ length: 6 }, () => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0, vel: null })), g = this.state === 'play' ? null : this.rag.p, at = (n, i, out) => g ? out.copy(g[i]) : this.bonePos(n, out);
+    [['Pelvis', 0, 'Neck', 1, .13], ['Head', 2, 'Head', 2, .1], ['L_Thigh', 9, 'L_Calf', 10, .08], ['L_Calf', 10, 'L_Foot', 11, .06], ['R_Thigh', 12, 'R_Calf', 13, .08], ['R_Calf', 13, 'R_Foot', 14, .06]].forEach(([n, i, m, j, r], k) => { const c = C[k]; at(n, i, c.a); at(m, j, c.b); c.r = r; c.vel = g ? this.rag.v[i] : low; }); return C;
+  }
+  /** a shove: the upper body gives way and swings back */
+  jolt(x, z) { this.jx = clamp((this.jx || 0) + x, -7, 7); this.jz = clamp((this.jz || 0) + z, -7, 7); }
   place(p) { for (const n of ORDER) { this.b[n].quaternion.copy(p.q[n]); if (POS_BONES.has(n)) this.b[n].position.copy(p.p[n]); } }
   move(dt) {
     if (this.gone) return; this.cool -= dt; this.grudgeT -= dt; if (this.grudgeT < 0) this.grudge = null;
@@ -48,8 +55,9 @@ export class Player {
       if (a.t >= a.dur) { this.act = null; if (a.done.any && this.lookT > 0 && !this.gk) this.ge = { n: ['shrug', 'wave', 'shrug', 'flex'][Math.random() * 4 | 0], t: 0, w: 0 }; }
     } else {
       const acc = (this.want.lengthSq() < .05 ? 22 : this.want.dot(vl) < 0 ? 27 : 15) * (.75 + .25 * this.pace); v.copy(this.want).sub(vl); const l = v.length(), m = acc * dt; if (l > m) v.multiplyScalar(m / l); const px = vl.x, pz = vl.z; vl.add(v);
-      const sp = Math.hypot(vl.x, vl.z); let ty = this.yaw; if (sp > .7) ty = Math.atan2(vl.x, vl.z); if (this.face !== undefined && (sp < 2.2 || this.strafe)) ty = this.face;
-      const d = angDiff(this.yaw, ty), tr = d * Math.min(1, dt * (sp > 5 ? 9 : 11)); this.yaw += tr;
+      const sp = Math.hypot(vl.x, vl.z); let ty = this.yaw; if (sp > .7) ty = Math.atan2(vl.x, vl.z); if (this.face !== undefined && (sp < 2.2 || this.strafe)) ty = this.face; else if (sp < 4.2 && this.want.lengthSq() > 1 && this.want.dot(vl) < 0) ty = Math.atan2(this.want.x, this.want.z); // turns while the feet still brake
+      let d = angDiff(this.yaw, ty); if (Math.abs(d) > 2.5) { this.way ||= Math.sign(d); if (Math.sign(d) !== this.way) d += this.way * Math.PI * 2; } else this.way = 0;
+      const mx = (sp > 5 ? 9.5 : 11.5) * dt, tr = clamp(d * Math.min(1, dt * (sp > 5 ? 10 : 13)), -mx, mx); this.yaw += tr; this.lead = damp(this.lead || 0, clamp(d * .5, -.75, .75), 14, dt);
       const ax = (vl.x - px) / (dt || 1), az = (vl.z - pz) / (dt || 1), fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), dec = clamp(-(ax * fx + az * fz) / 20 - .25, 0, 1) * smooth(1, 4.5, Math.hypot(px, pz)); this.brake = damp(this.brake || 0, dec, dec > (this.brake || 0) ? 16 : 4.5, dt); this.lean = damp(this.lean, clamp((ax * -fz + az * fx) * .018, -.28, .28), 7, dt); this.pitch = damp(this.pitch, clamp((ax * fx + az * fz) * .012, -.21, .16), 7, dt);
       this.stam = clamp(this.stam + (sp > 6.2 ? -dt * .055 : dt * (sp < 3 ? .09 : .045)), 0, 1);
     }
@@ -87,6 +95,11 @@ export class Player {
     if (near && L > .5 && ball) { // eyes on the ball
       if (this.lookT > 0) { this.lookT -= dt; if (this.look.pos.distanceToSquared(this.pos) > 30) this.lookT = 0; } const E = this.lookT > 0 ? this.look.pos : ball, dx = E.x - this.pos.x, dz = E.z - this.pos.z, d = clamp(angDiff(this.yaw, Math.atan2(dx, dz)), -1.1, 1.1); this.headYaw = damp(this.headYaw || 0, d * .75, 6, dt); this.headPit = damp(this.headPit || 0, clamp(Math.atan2(1.55 - (E === ball ? ball.y : this.look.h ?? .3), Math.hypot(dx, dz) + .3) - .12, -.4, .75) * .6 * (1 - Math.abs(d) * .35), 5, dt); const h = this.b.Bip01_Head; h.parent.getWorldQuaternion(q); q2.copy(q).invert(); r1.setFromAxisAngle(Y, this.headYaw * L); r2.setFromAxisAngle(U.set(Math.cos(this.yaw + this.headYaw), 0, -Math.sin(this.yaw + this.headYaw)), this.headPit * L); q2.multiply(r2).multiply(r1).multiply(q); h.quaternion.premultiply(q2);
     }
+    if (near && Math.abs(this.lead || 0) > .02) for (const [n, k] of [['Spine', .3], ['Spine2', .5]]) { const b = this.b['Bip01_' + n]; b.parent.getWorldQuaternion(q); q2.copy(q).invert(); r1.setFromAxisAngle(Y, this.lead * k * L); q2.multiply(r1).multiply(q); b.quaternion.premultiply(q2); } // the shoulders go first, the hips follow
+    if (this.jx || this.jz || this.tx || this.tz) { // spring around the hips
+      this.jx += (-(this.tx || 0) * 130 - this.jx * 13) * dt; this.jz += (-(this.tz || 0) * 130 - this.jz * 13) * dt; this.tx = clamp((this.tx || 0) + this.jx * dt, -.45, .45); this.tz = clamp((this.tz || 0) + this.jz * dt, -.45, .45); const m = Math.hypot(this.tx, this.tz); if (m < .002 && Math.hypot(this.jx, this.jz) < .02) this.jx = this.jz = this.tx = this.tz = 0;
+      else if (near) for (const [n, k] of [['Spine', .55], ['Spine2', .6], ['Head', -.45]]) { const b = this.b['Bip01_' + n]; if (!b) continue; b.parent.getWorldQuaternion(q); q2.copy(q).invert(); r1.setFromAxisAngle(U.set(this.tz / (m || 1), 0, -this.tx / (m || 1)), m * k); q2.multiply(r1).multiply(q); b.quaternion.premultiply(q2); }
+    }
     this.mix(dt); if (near === 2) this.feet(dt, sp, L); else for (const k of this.lock) k.on = 0, k.held = false;
   }
   mix(dt) { if (this.blend <= 0) return; this.blend = Math.max(0, this.blend - dt * this.blendRate); const k = smooth(0, 1, this.blend); for (const n of ORDER) { this.b[n].quaternion.slerp(this.saved[n].q, k); if (POS_BONES.has(n)) this.b[n].position.lerp(this.saved[n].p, k); } }
@@ -99,14 +112,15 @@ export class Player {
   /** keep planted feet planted (two-bone IK) */
   feet(dt, sp, L) {
     const st = this.act && (this.act.name === 'kick' ? .27 : this.act.name === 'pass' ? .22 : 0), sT = st && this.act.t; // strikes: only the standing foot is pinned
-    if (!st && (L < .7 || this.blend > .2)) { for (const k of this.lock) k.on = 0, k.held = false; return; } this.root.updateMatrixWorld(true);
+    if (!st && this.act?.name !== 'stagger' && (L < .7 || this.blend > .2)) { for (const k of this.lock) k.on = 0, k.held = false; return; } this.root.updateMatrixWorld(true);
     for (let i = 0; i < 2; i++) {
       const S = i ? 'R_' : 'L_', th = this.b['Bip01_' + S + 'Thigh'], ca = this.b['Bip01_' + S + 'Calf'], ft = this.b['Bip01_' + S + 'Foot'], k = this.lock[i]; H.setFromMatrixPosition(th.matrixWorld); K.setFromMatrixPosition(ca.matrixWorld); An.setFromMatrixPosition(ft.matrixWorld);
-      const down = st ? !i && sT > .08 && sT < st : An.y < (sp > 3 ? .15 : .125); if (down && !k.held) { k.held = true; k.p.copy(An); } if (!down) k.held = false;
-      if (k.held) { const d = Math.hypot(k.p.x - An.x, k.p.z - An.z); const m = st ? .44 : .3; if (d > m) { k.p.lerp(An, 1 - m / d); } }
-      k.on = damp(k.on, k.held ? 1 : 0, k.held ? st ? 32 : 90 : 16, dt); if (k.on < .02) continue; Tg.set(lerp(An.x, k.p.x, k.on), st && !i ? lerp(An.y, .09, k.on) : Math.max(An.y, .085), lerp(An.z, k.p.z, k.on)); if (Tg.distanceToSquared(An) < 4e-6) continue;
+      const down = st ? !i && sT > .08 && sT < st : An.y < (sp > 3 ? .15 : .125); if (down && !k.held) { k.held = true; k.p.copy(An); k.yaw = this.yaw; k.st = 0; } if (!down) k.held = false, k.st = 0;
+      if (k.held) { const d = Math.hypot(k.p.x - An.x, k.p.z - An.z); const m = st ? .44 : sp < 1.5 ? .2 : .34, tw = Math.abs(angDiff(k.yaw, this.yaw)); if (!st && !k.st && !this.lock[1 - i].st && (d > m * .75 || tw > .55)) { k.st = dt; k.f.copy(k.p); k.fy = k.yaw; } // out of reach: lift it and set it down again
+        if (k.st) { k.st += dt / (sp > 2 ? .13 : .2); const e = smooth(0, 1, k.st); k.p.lerpVectors(k.f, An, e); k.p.x += this.vel.x * .05 * e; k.p.z += this.vel.z * .05 * e; k.yaw = k.fy + angDiff(k.fy, this.yaw) * e; if (k.st >= 1) k.st = 0; } else if (d > m) k.p.lerp(An, 1 - m / d); }
+      k.on = damp(k.on, k.held ? 1 : 0, k.held ? st ? 32 : 90 : 16, dt); if (k.on < .02) continue; Tg.set(lerp(An.x, k.p.x, k.on), st && !i ? lerp(An.y, .09, k.on) : Math.max(An.y, .085) + (k.st ? Math.sin(Math.min(1, k.st) * Math.PI) * .07 : 0), lerp(An.z, k.p.z, k.on)); const ty = k.held ? clamp(angDiff(this.yaw, k.yaw), -.7, .7) * k.on : 0; if (Tg.distanceToSquared(An) < 4e-6 && Math.abs(ty) < .01) continue;
       const l1 = H.distanceTo(K), l2 = K.distanceTo(An); U.copy(Tg).sub(H); const d = Math.min(U.length(), l1 + l2 - .002); U.normalize(); const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a)); W1.copy(K).sub(H); W2.copy(W1).addScaledVector(U, -W1.dot(U)); if (W2.lengthSq() < 1e-6) continue; W2.normalize();
-      N.copy(H).addScaledVector(U, a).addScaledVector(W2, h); th.getWorldQuaternion(qa); ca.getWorldQuaternion(qb); ft.getWorldQuaternion(qf); th.parent.getWorldQuaternion(qp).invert();
+      N.copy(H).addScaledVector(U, a).addScaledVector(W2, h); th.getWorldQuaternion(qa); ca.getWorldQuaternion(qb); ft.getWorldQuaternion(qf); if (ty) qf.premultiply(r1.setFromAxisAngle(Y, ty)); th.parent.getWorldQuaternion(qp).invert();
       r1.setFromUnitVectors(W1.normalize(), W2.copy(N).sub(H).normalize()); W1.copy(An).sub(K).applyQuaternion(r1).normalize(); W2.copy(H).addScaledVector(U, d).sub(N).normalize(); r2.setFromUnitVectors(W1, W2);
       qa.premultiply(r1); qb.premultiply(r1).premultiply(r2); th.quaternion.copy(qp).multiply(qa); ca.quaternion.copy(qa.invert()).multiply(qb); ft.quaternion.copy(qb.invert()).multiply(qf);
     }

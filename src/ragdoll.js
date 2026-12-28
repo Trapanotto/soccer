@@ -6,20 +6,31 @@ const J = ['Pelvis', 'Neck', 'Head', 'L_UpperArm', 'L_Forearm', 'L_Hand', 'R_Upp
 const RAD = [.12, .1, .11, .09, .045, .04, .09, .045, .04, .11, .06, .055, .11, .06, .055], MASS = [3, 3, 1.2, 1.5, .8, .5, 1.5, .8, .5, 2, 1.2, .7, 2, 1.2, .7];
 const LINK = [[0, 1], [1, 2], [1, 3], [1, 6], [3, 6], [2, 3, .7], [2, 6, .7], [3, 4], [4, 5], [6, 7], [7, 8], [0, 9], [0, 12], [9, 12], [9, 1, .8], [12, 1, .8], [3, 9, .55], [6, 12, .55], [3, 12, .55], [6, 9, .55], [9, 10], [10, 11], [12, 13], [13, 14]];
 const V = () => new THREE.Vector3(), a = V(), b = V(), c = V(), fP = V(), fC = V(), up = V(), rt = V(), m4 = new THREE.Matrix4();
+// other bodies: which particles (or midpoints between two) can touch them, with their thickness
+const TOUCH = [[0, 0, .13], [1, 1, .13], [2, 2, .11], [0, 1, .14], [9, 10, .085], [10, 10, .065], [10, 11, .06], [11, 11, .055], [12, 13, .085], [13, 13, .065], [13, 14, .06], [14, 14, .055], [4, 4, .045], [7, 7, .045]], n3 = V(), c3 = V();
 const IW = MASS.map(m => 1 / m), H = 1 / 120; // fixed step: joint corrections are per step, so a shorter step (slow motion) would turn them into kicks
 export class Ragdoll {
   constructor() {
     this.p = J.map(V); this.o = J.map(V); this.v = J.map(V); this.q = J.map(V); this.r = J.map(V); this.acc = 0; /* q: one step back, r: drawn pose in between */ this.s = { root: V(), pel: new THREE.Quaternion(), chest: new THREE.Quaternion(), head: new THREE.Quaternion(), L_ua: V(), L_fa: V(), R_ua: V(), R_fa: V(), L_th: V(), L_ca: V(), R_th: V(), R_ca: V(), L_ft: .5, R_ft: .5 };
-    this.link = null; this.hits = 0; this.onHit = null; this.tone = 0;
+    this.link = null; this.obs = []; this.con = []; this.hits = 0; this.onHit = null; this.tone = 0;
   }
   start(bones, vel) {
     this.link ??= LINK.map(([i, j, k = 1]) => [i, j, bind.p[J[i]].distanceTo(bind.p[J[j]]) / 100, k]);
-    J.forEach((n, i) => { bones[n].getWorldPosition(this.p[i]); this.v[i].copy(vel); this.q[i].copy(this.p[i]); this.r[i].copy(this.p[i]); }); this.acc = 0; this.t = 0; this.still = 0; this.tone = 1; this.guard = 0; this.rest = .14 + Math.random() * .24; this.knee = [.04 + Math.random() * .1, .04 + Math.random() * .1];
+    J.forEach((n, i) => { bones[n].getWorldPosition(this.p[i]); this.v[i].copy(vel); this.q[i].copy(this.p[i]); this.r[i].copy(this.p[i]); }); this.acc = 0; this.obs.length = 0; this.t = 0; this.still = 0; this.tone = 1; this.guard = 0; this.rest = .14 + Math.random() * .24; this.knee = [.04 + Math.random() * .1, .04 + Math.random() * .1];
   }
   impulse(i, v, k = 1) { this.v[i].addScaledVector(v, k); }
   frames(p = this.p) { // orientation of pelvis and chest
     const f = (l, r, u0, u1, out, q) => { up.copy(p[u1]).sub(p[u0]).normalize(); rt.copy(p[l]).sub(p[r]).normalize(); out.crossVectors(rt, up).normalize(); rt.crossVectors(up, out); if (q) q.setFromRotationMatrix(m4.makeBasis(rt, up, out)); };
     f(9, 12, 0, 1, fP, this.s.pel); f(3, 6, 0, 1, fC, this.s.chest);
+  }
+  /** bodies in the way (capsules a-b with radius r, moving with vel): they push this one aside, but never kick it */
+  touch(h) {
+    const p = this.p, o = this.o, K = Math.min(1, this.t / .18); this.con.length = 0;
+    for (const s of this.obs) for (const [i, j, r] of TOUCH) {
+      c3.copy(p[i]).add(p[j]).multiplyScalar(.5); a.copy(s.b).sub(s.a); const L = a.lengthSq(), k = L > 1e-6 ? clamp(n3.copy(c3).sub(s.a).dot(a) / L, 0, 1) : 0; n3.copy(c3).sub(s.a).addScaledVector(a, -k); if (n3.y < 0) n3.y = 0; // whoever lies below cannot give way
+      const d = n3.length(), R = r + s.r; if (d >= R) continue; if (d < .01) n3.set(0, 1, 0); else n3.divideScalar(d); const m = Math.min((R - d) * .3, .022) * K, w = i === j ? 1 : .8;
+      for (const q of i === j ? [i] : [i, j]) { p[q].addScaledVector(n3, m * w); o[q].addScaledVector(n3, m * w); this.con.push(q, n3.x, n3.y, n3.z, s.vel); }
+    }
   }
   step(dt) {
     this.tone = this.dead ? Math.max(0, this.tone - dt * 1.6) : this.t > 2.4 ? Math.max(.25, this.tone - dt) : 1;
@@ -37,11 +48,13 @@ export class Ragdoll {
       if (it % 3 === 0) this.limits();
       for (let i = 0; i < 15; i++) { if (p[i].y < RAD[i]) p[i].y = RAD[i]; if (p[i].y < 1.05) { p[i].x = clamp(p[i].x, -F.bx + RAD[i], F.bx - RAD[i]); p[i].z = clamp(p[i].z, -F.bz + RAD[i], F.bz - RAD[i]); } else { p[i].x = clamp(p[i].x, -F.bx - .3, F.bx + .3); p[i].z = clamp(p[i].z, -F.bz - .3, F.bz + .3); } }
     }
+    if (this.obs.length) this.touch(h);
     for (let i = 0; i < 15; i++) {
       const vy = v[i].y; v[i].copy(p[i]).sub(o[i]).divideScalar(h); const s = v[i].length(); if (s > top) v[i].multiplyScalar(top / s);
       if (p[i].y <= RAD[i] + .003) { if (vy < -2.5 && (i === 1 || i === 2 || i === 0)) this.onHit?.(i, -vy); const f = Math.exp(-(i === 2 ? 5 : 6.5) * h); v[i].x *= f; v[i].z *= f; const sp = Math.hypot(v[i].x, v[i].z), dec = 3.4 * h; if (sp > 0) { const k = Math.max(0, sp - dec) / sp; v[i].x *= k; v[i].z *= k; } if (v[i].y > 0) v[i].y *= .5; }
       e += v[i].lengthSq();
     }
+    for (let i = 0, C = this.con; i < C.length; i += 5) { const u = v[C[i]], w = C[i + 4], x = C[i + 1], y = C[i + 2], z = C[i + 3], n = (u.x - w.x) * x + (u.y - w.y) * y + (u.z - w.z) * z; if (n < 0) { const k = -n * .45; u.x += x * k; u.y += y * k; u.z += z * k; } } if (!this.obs.length) this.con.length = 0;
     this.still = e < .5 ? this.still + h : 0;
   }
   limits() {
