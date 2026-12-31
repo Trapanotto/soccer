@@ -19,6 +19,9 @@ export async function launch({ gpu = 'metal', width = 1280, height = 720, dpr = 
   const profile = mkdtempSync(join(tmpdir(), 'cdp-'));
   const proc = spawn(findChromium(), ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--ignore-gpu-blocklist', '--enable-gpu',
     ...(gpu === 'swiftshader' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=metal']), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // kein verwaister Browser, auch wenn das aufrufende Skript abbricht
+  const reap = () => { try { proc.kill('SIGKILL'); } catch { /* schon weg */ } };
+  process.once('exit', reap); for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { reap(); process.exit(1); });
   const ws = await new Promise((ok, no) => { let s = ''; proc.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) ok(m[0]); }); proc.on('exit', c => no(new Error('Chromium beendet: ' + c + s))); });
   const { host } = new URL(ws), list = await (await fetch(`http://${host}/json/list`)).json();
   const sock = new WebSocket(list.find(t => t.type === 'page').webSocketDebuggerUrl); await new Promise(r => { sock.onopen = r; });
