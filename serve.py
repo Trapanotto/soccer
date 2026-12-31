@@ -14,4 +14,5 @@ class H(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 port = int(sys.argv[1] if len(sys.argv) > 1 else os.environ.get('PORT') or 8124)
 print(f'Blutgrätsche läuft auf http://localhost:{port}', flush=True)
+ThreadingHTTPServer.request_queue_size = 128  # Browser fragen beim Start viele Dateien auf einmal an
 ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()

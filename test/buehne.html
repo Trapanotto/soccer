@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bühne</title>
+<style>html,body{margin:0;height:100%;background:#0a0e14;overflow:hidden}canvas{width:100%;height:100%;display:block}
+#t{position:fixed;left:8px;top:8px;font:12px/1.4 ui-monospace,monospace;color:#fff;background:#0009;padding:4px 8px;white-space:pre}</style>
+<canvas id="c"></canvas><div id="t"></div>
+<script type="module">
+// Kulisse ohne Spiel. ?tier=0..3|auto &night=1 &wet=1 &cam=tv|far|near|menu|goal|side|corner|roof|stand &excite=0..1 &goal=1 &scale=.6 &x= &z= &quiet=1 &tex=1 (echte Texturen)
+const t0 = performance.now();
+import { SceneRenderer } from '../src/gfx/scene.js';
+import { V3 } from '../src/core/math.js';
+import { soak } from '../src/core/ground.js';
+const q = new URLSearchParams(location.search), num = (k, d = 0) => q.has(k) ? +q.get(k) : d;
+const canvas = document.querySelector('#c'), out = document.querySelector('#t'), tier = q.get('tier') ?? 'auto';
+let textures = {};
+if (q.has('tex')) {
+  const get = async n => createImageBitmap(await (await fetch(`../assets/${tier > 1 ? 'hi' : 'lo'}/${n}.webp`)).blob());
+  textures = { grass: await get('grass'), grass_n: await get('grass_n') };
+}
+
+// Stellvertreter für Spieler: ein paar Säulen, damit Schatten zu sehen sind
+class Dummies {
+  constructor(ctx) {
+    this.ctx = ctx; const { glx } = ctx, d = [];
+    for (const [x, z] of [[0, 0], [3, 1.5], [-6, -4], [8, -9], [-14, 6], [16, 3], [44, 3], [47, -2]]) for (const [r, y0, y1] of [[.17, 0, .9], [.24, .9, 1.45], [.11, 1.5, 1.8]]) for (let i = 0; i < 12; i++) {
+      const a = i / 12 * 6.2832, b = (i + 1) / 12 * 6.2832, p = (t, y) => d.push(x + Math.cos(t) * r, y, z + Math.sin(t) * r, Math.cos(t), 0, Math.sin(t));
+      p(a, y0); p(a, y1); p(b, y0); p(b, y0); p(a, y1); p(b, y1);
+    }
+    const buf = glx.buffer(new Float32Array(d)); this.n = d.length / 6; this.vao = glx.vao([{ buf, loc: 0, size: 3, stride: 24 }, { buf, loc: 1, size: 3, stride: 24, offset: 12 }]);
+  }
+  setTier(tier) {
+    const { glx } = this.ctx, vs = 'layout(location=0) in vec3 aPos; layout(location=1) in vec3 aN; out vec3 vP, vN; void main() { vP = aPos; vN = aN; gl_Position = uViewProj * vec4(aPos, 1.); }';
+    this.prog = glx.program('dummy', vs, 'in vec3 vP, vN; out vec4 o; void main() { vec3 V = normalize(uEye.xyz - vP); o = finish(fogged(shade(vP, normalize(vN), V, vP.y < .9 ? vec3(.02) : vP.y < 1.47 ? vec3(.75) : vec3(.5, .3, .2), .7, .04, 1.), vP), 1.); }', { tier, light: true });
+    this.shadow = glx.program('dummy-s', vs, 'void main() {}', { tier: 1 });
+  }
+  go(p) { if (p.use()) { const { glx } = this.ctx; glx.bindVao(this.vao); glx.draw(4, this.n); } }
+  drawShadow() { this.go(this.shadow); }
+  drawOpaque() { this.ctx.glx.apply(this.ctx.STATE.double); this.go(this.prog); }
+}
+
+const r = window.R = new SceneRenderer(canvas, null, textures, tier === 'auto' ? 'auto' : +tier, { Actors: Dummies });
+r.weather({ night: num('night'), wet: num('wet'), fans: ['#e0b414', '#12306e'] });
+if (q.has('scale')) { r.quality.scale = num('scale'); r.quality.frame = () => {}; } else if (!q.has('regel')) r.quality.frame = () => {};
+soak(1.6, 1.2, .5); soak(2.1, .8, .22); soak(-5, -3, .35); for (let i = 0; i < 30; i++) soak(4 + Math.random() * 3, -2 + Math.random() * 2, .2, 1, .3);
+
+const cam = { pos: new V3(), at: new V3(), fov: 34, roll: 0 }, X = num('x'), Z = num('z'), kind = q.get('cam') || 'tv';
+function place(t) {
+  if (kind === 'tv') { cam.pos.set(X * .96, 10.6, Z + 24); cam.at.set(X, .2, Z - 2); cam.fov = 34; }
+  if (kind === 'far') { cam.pos.set(X * .62, 22.5, 62); cam.at.set(X, .2, Z * .82 - 1); cam.fov = 19; }
+  if (kind === 'near') { cam.pos.set(X + 1.7, .8, Z + 3.4); cam.at.set(X, .7, Z); cam.fov = 40; }
+  if (kind === 'menu') { cam.pos.set(X + 2.6, 1.25, Z + 3.9); cam.at.set(X, 1.08, Z); cam.fov = 30; }
+  if (kind === 'goal') { cam.pos.set(40, 1.6, 7); cam.at.set(52, 1.6, -1); cam.fov = 42; }
+  if (kind === 'corner') { cam.pos.set(-50, 2.2, 31); cam.at.set(-10, 4, -20); cam.fov = 50; }
+  if (kind === 'roof') { cam.pos.set(-20, 17, 30); cam.at.set(20, 9, -20); cam.fov = 52; }
+  if (kind === 'side') { cam.pos.set(49, 2.2, 9); cam.at.set(54, 1.2, 0); cam.fov = 40; }
+  if (kind === 'stand') { cam.pos.set(X, 5, -18); cam.at.set(X, 4, -40); cam.fov = 34; }
+}
+const dof = { focus: kind === 'near' ? 3.8 : 4.6, amount: kind === 'menu' || kind === 'near' ? 1 : 0 }, frame = { match: null, camera: cam, dt: 0, time: 0, dof, hurt: num('hurt'), slow: num('slow') };
+let last = performance.now(), avg = 16, first = 0, shown = 0;
+if (q.has('goal')) r.stage.goalFor(num('goal') - 1);
+let start = num('t0');
+function draw(now) {
+  frame.dt = Math.min(.1, (now - last) / 1000); frame.time = (now - t0) / 1000 + start; avg += (now - last - avg) * .05; last = now;
+  if (q.has('excite')) r.stage.excite = num('excite');
+  place(frame.time); r.frame(frame);
+  if (!first) { first = performance.now() - t0; window.FIRST = first; }
+  if (r.ready && !shown) { shown = performance.now() - t0; window.READY = shown; }
+  if (!q.has('quiet')) out.textContent = `Stufe ${r.tier}  ${r.size.w}x${r.size.h}  ${avg.toFixed(1)} ms  GPU ${r.stats.gpu.toFixed(2)}  CPU ${r.stats.cpu.toFixed(2)}\n${r.stats.calls} Aufrufe  ${(r.stats.tris / 1000).toFixed(0)} Tsd. Dreiecke  erstes Bild ${first.toFixed(0)} ms, fertig ${shown.toFixed(0)} ms`;
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+/** ehrliche Messung: n Bilder am Stück, jeweils bis die Grafikkarte fertig ist */
+window.messen = (n = 40) => {
+  const gl = r.gl, px = new Uint8Array(4), list = []; let t = performance.now();
+  for (let i = 0; i < n; i++) { frame.time += .016; frame.dt = .016; r.frame(frame); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const u = performance.now(); list.push(u - t); t = u; }
+  list.sort((a, b) => a - b); return { median: +list[n >> 1].toFixed(2), p90: +list[n * .9 | 0].toFixed(2), cpu: +r.stats.cpu.toFixed(2), calls: r.stats.calls, tris: r.stats.tris, size: `${r.size.w}x${r.size.h}` };
+};
+</script></html>

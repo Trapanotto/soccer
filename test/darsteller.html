@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Darsteller</title>
+<style>html,body{margin:0;height:100%;background:#0a0e14;overflow:hidden}canvas{width:100%;height:100%;display:block}
+#t{position:fixed;left:8px;top:8px;font:12px/1.4 ui-monospace,monospace;color:#fff;background:#0009;padding:4px 8px;white-space:pre}
+#b{position:fixed;left:8px;bottom:8px;display:flex;gap:4px;flex-wrap:wrap}#b button{font:12px sans-serif;padding:6px 10px}</style>
+<canvas id="c"></canvas><div id="t"></div><div id="b"></div>
+<script type="module">
+// Figuren, Ball, Effekte und Markierungen in der Kulisse.
+// ?tier=0..3|auto &night=1 &wet=1 &scale=.6 &club=0..5 &quiet=1 &hi=1 (scharfe Texturen, bei Stufe 2 und 3 von selbst)
+// &show=reihe (alle Vereine, Schiri, Fans, Ordner) | spiel (echtes Match, KI spielt) | mann (eine Figur, i=Nummer, team=0|1)
+// &cam=tv|reihe|gesicht|ruecken|hand|schuh|knie|brust|ball|nah  &blut=1 &matsch=1 &rag=1 &pose=name &t=Sekunden &x= &halt=1 (steht still)
+import { Renderer } from '../src/gfx/renderer.js';
+import { loadCore, loadTextures } from '../src/core/assets.js';
+import { V3, seed, F } from '../src/core/math.js';
+import { initRig } from '../src/anim/rig.js';
+import { Player } from '../src/sim/player.js';
+import { Match } from '../src/sim/match.js';
+import { CLUBS } from '../src/sim/league.js';
+import { describe, KITS, fanKit } from '../src/sim/squads.js';
+import { silentEnv } from '../src/sim/silent.js';
+const q = new URLSearchParams(location.search), num = (k, d = 0) => q.has(k) ? +q.get(k) : d, show = q.get('show') || 'spiel', kind = q.get('cam') || (show === 'reihe' ? 'reihe' : 'tv');
+const canvas = document.querySelector('#c'), out = document.querySelector('#t'), tier = q.get('tier') ?? 'auto', t0 = performance.now(); if (q.has('seed')) seed(num('seed'));
+const [core, lo] = await Promise.all([loadCore(), loadTextures('lo')]); initRig(core); const loaded = performance.now() - t0;
+const r = window.R = new Renderer(canvas, core, lo, tier === 'auto' ? 'auto' : +tier), club = CLUBS[num('club')];
+r.weather({ night: num('night'), wet: num('wet'), fans: club.fans });
+if (q.has('scale')) { r.quality.scale = num('scale'); r.quality.frame = () => {}; } else if (!q.has('regel')) r.quality.frame = () => {};
+
+const IN = window.IN = { dir: new V3() };                  // Eingabe, von außen setzbar
+// ---- Besetzung ----
+const cast = []; let match = null, hero = null; const env = silentEnv(); env.fx = r.fx; env.stage = r.stage;
+const cfg = { half: 120, diff: .5, aggr: .8, slowmo: 0, ref: .5, crowd: true };
+function add(info, av, x, z, yaw, scale = [1, 1, 1]) { const p = new Player({ id: cast.length, yaw, ...info }, { id: 0, dir: 1, players: [] }, { number: '', look: {}, scars: [], bandage: '', ...av }); p.pos.set(x, 0, z); p.scale = scale; cast.push(p); return p; }
+function lineUp() {
+  let n = 0; const place = () => { const i = n++; return [(i % 10 - 4.5) * 1.25, (i / 10 | 0) * -2.2]; }, season = { scars: [2, 1, 3, 0, 0, 1], wear: [0, 0, .4, .5] };
+  for (const i of [0, 1, 2, 3, 5, 6, 7, 8]) { const d = describe(false, i, CLUBS[0], cfg, season); add(d.info, d.av, ...place(), num('yaw'), d.scale); }
+  CLUBS.forEach((c, k) => { for (const i of k ? [k % 5 + 1, k + 4] : [0, 3, 8]) { const d = describe(true, i, c, cfg, {}); add(d.info, d.av, ...place(), num('yaw'), d.scale); } });
+  add({}, { body: 0, head: 1, tone: 1, kit: KITS.referee }, ...place(), num('yaw'));
+  add({}, { body: 0, head: 2, tone: 0, kit: fanKit('fanH', '#b3122a', '#e6e6e0') }, ...place(), num('yaw')); add({}, { body: 1, head: 0, tone: 1, kit: fanKit('fanC', ...CLUBS[2].fans) }, ...place(), num('yaw'));
+  add({}, { body: 0, head: 0, tone: 0, kit: KITS.steward }, ...place(), num('yaw')); add({}, { body: 0, head: 2, tone: 4, kit: KITS.steward }, ...place(), num('yaw'));
+}
+if (show === 'spiel') { match = window.M = new Match(env, cfg, club, { scars: [1, 1, 1, 0, 2] }); match.bot = !q.has('ich'); r.setMatch(match); hero = match.active; }
+else if (show === 'reihe') lineUp();
+else { const team = num('team'), d = describe(!!team, num('i', 5), club, cfg, { scars: Array(11).fill(num('narben')), wear: Array(11).fill(num('verband')) }); if (q.has('kopf')) d.av.head = num('kopf'); if (q.has('ton')) d.av.tone = num('ton'); if (q.has('haar')) d.av.look = { ...d.av.look, hair: q.get('haar') }; if (q.has('bart')) d.av.look = { ...d.av.look, beard: num('bart') }; hero = add(d.info, d.av, 0, 0, num('yaw'), d.scale); }
+hero ||= cast[0]; const people = match ? match.cast : cast, pose = q.get('pose');
+if (match) for (let i = 0; i < num('t', 6) * 60; i++) { match.update(1 / 60, IN); for (const p of people) p.anim(1 / 60, match.ball.pos, 1); r.fx.update({ dt: 1 / 60 }); }
+else for (const p of people) { if (pose && p.do) p.do(pose); const n = num('t', .5) * 60; for (let i = 0; i < n; i++) { p.move(1 / 60); p.anim(1 / 60, null, 2); } }
+window.P = people; window.H = hero;
+if (!match) { r.enlist = true; }
+
+// ---- Knöpfe ----
+const wound = p => {
+  const fx = r.fx; fx.paint(p.av, 'face', 200, 4, [0, 164, 13]); fx.paint(p.av, 'face', 150, 3, [5, 171, 9]); fx.paint(p.av, 'torso', 110, 5, [2, 141, 12]); fx.paint(p.av, 'lshin', 160, 4, [11.5, 30, 6]); fx.paint(p.av, 'lthigh', 100, 2); fx.paint(p.av, 'rarm', 100, 3);
+};
+const acts = {
+  Blut() { for (const p of people) wound(p); }, Spritzer() { const h = new V3(); hero.bonePos('Head', h); r.fx.burst(h, new V3(.8, .3, .4), 80, 5); }, Lache() { r.fx.pool(hero.pos.x + .5, hero.pos.z + .4, 1); },
+  Matsch() { for (const p of people) { p.av.mud[0] = .7; p.av.mud[1] = .6; p.av.mud[2] = .5; r.fx.mud(p.av, 'lthigh', 3); } }, Dreck() { r.fx.dirt(new V3(hero.pos.x, .05, hero.pos.z), new V3(.6, .7, .2), 40, 3, .6); r.fx.scuff(hero.pos.x + .6, hero.pos.z + .5, .7, 2); },
+  Nass() { r.weather({ night: num('night'), wet: r.look.wet ? 0 : 1, fans: club.fans }); }, Fallen() { for (const p of people) if (p.state === 'play') p.fall(new V3(Math.random() * 6 - 3, 1, Math.random() * 6 - 3), 9); },
+  Bengalo() { const tr = match && match.tr; if (tr) { tr.toss('flare', new V3(hero.pos.x + 1, .5, hero.pos.z), new V3()); tr.toss('cup', new V3(hero.pos.x - 1, 1.5, hero.pos.z), new V3(0, 1, 0)); tr.toss('bottle', new V3(hero.pos.x + .5, 1.5, hero.pos.z + .6), new V3(0, 1, 0)); tr.toss('roll', new V3(hero.pos.x - .5, 1.5, hero.pos.z + .6), new V3(0, 1, 0)); } },
+};
+window.ACTS = acts; for (const k in acts) { const b = document.createElement('button'); b.textContent = k; b.onclick = acts[k]; document.querySelector('#b').append(b); } if (q.has('quiet')) document.querySelector('#b').remove();
+if (q.has('blut')) acts.Blut(); if (q.has('matsch')) acts.Matsch(); if (q.has('rag')) acts.Fallen();
+if (q.has('sweat')) for (const p of people) p.av.sweat = num('sweat');
+
+// ---- Kamera ----
+const cam = { pos: new V3(), at: new V3(), fov: 34, roll: 0 }, h = new V3(), X = num('x'), FOCUS = { gesicht: ['Head', .06, 1.05, 20], ruecken: ['Spine2', 0, 2.3, 28], brust: ['Spine2', 0, 2.1, 28], hand: ['R_Hand', 0, 1, 22], schuh: ['R_Foot', .02, 1.3, 26], knie: ['L_Calf', 0, 1.6, 26], nah: ['Spine', 0, 4.2, 34] };
+let side = num('seite', .35);
+function place() {
+  const f = FOCUS[kind], b = match ? match.ball.pos : hero.pos; cam.roll = 0;
+  if (f) { hero.bonePos(f[0], h); h.y += f[1]; const a = hero.yaw + side + (kind === 'ruecken' ? Math.PI : 0); cam.at.copy(h); cam.pos.set(h.x + Math.sin(a) * f[2], Math.max(.12, h.y + num('hoch', .12)), h.z + Math.cos(a) * f[2]); cam.fov = f[3]; return; }
+  if (kind === 'frei') return;                             // Kamera von außen gesetzt (FR.camera)
+  if (kind === 'reihe') { cam.pos.set(X, 1.7, 9.5); cam.at.set(X, .9, -2); cam.fov = 40; return; }
+  if (kind === 'ball') { const p = match ? match.ball.pos : h.set(0, .112, 0); cam.at.copy(p); cam.pos.set(p.x + .5, p.y + .3, p.z + 1); cam.fov = 26; return; }
+  cam.pos.set((b.x + X) * .96, 10.6, b.z + 24); cam.at.set(b.x + X, .2, b.z - 2); cam.fov = 34;
+}
+const frame = window.FR = { match, cast: match ? null : cast, camera: cam, dt: 0, time: 0, dof: { focus: 2, amount: num('dof') }, hurt: 0, slow: num('slow'), markers: q.has('ich') };
+if (tier >= 2 || q.has('hi')) loadTextures('hi').then(t => { r.setTextures(t); window.HI = true; }); else window.HI = true;
+let last = performance.now(), avg = 16, simMs = 0; const halt = q.has('halt') || !match;
+function step(dt) {
+  const s = performance.now(); if (match && !halt) match.update(dt, IN);
+  for (const p of people) if (match && !halt || p.state !== 'play') p.anim(dt, match ? match.ball.pos : null, 1); simMs += (performance.now() - s - simMs) * .05;
+}
+function draw(now) {
+  frame.dt = Math.max(0, Math.min(.05, (now - last) / 1000)); frame.time = (now - t0) / 1000; avg += (now - last - avg) * .05; last = now; step(frame.dt); place(); r.frame(frame);
+  if (!window.STOP) requestAnimationFrame(draw);
+  window.DONE = r.ready && r.modules.Actors.now && !r.modules.Actors.next && window.HI && frame.time - (window.T ??= frame.time) > .5;
+  if (!q.has('quiet')) out.textContent = `Stufe ${r.tier}  ${r.size.w}x${r.size.h}  ${avg.toFixed(1)} ms  GPU ${r.stats.gpu.toFixed(2)}  CPU ${r.stats.cpu.toFixed(2)}  Regelwerk ${simMs.toFixed(2)}\n${r.stats.calls} Aufrufe  ${(r.stats.tris / 1000).toFixed(0)} Tsd. Dreiecke  geladen ${loaded.toFixed(0)} ms`;
+}
+requestAnimationFrame(draw);
+/** n Bilder am Stück, jeweils bis die Grafikkarte fertig ist; ohne: Namen von Modulen, die dabei fehlen sollen */
+window.messen = (n = 40, ohne = []) => {
+  const gl = r.gl, px = new Uint8Array(4), list = [], cpu = [], saved = [r.solids, r.clear, r.casters], gone = ohne.map(k => r.modules[k]), keep = l => l.filter(m => !gone.includes(m)); [r.solids, r.clear, r.casters] = saved.map(keep);
+  let t = performance.now(); for (let i = 0; i < n; i++) { frame.time += .016; frame.dt = .016; r.frame(frame); cpu.push(r.stats.cpu); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const u = performance.now(); list.push(u - t); t = u; }
+  [r.solids, r.clear, r.casters] = saved; const mid = l => +l.sort((a, b) => a - b)[l.length >> 1].toFixed(2); return { min: +Math.min(...list).toFixed(2), median: mid(list), cpu: mid(cpu), calls: r.stats.calls, tris: r.stats.tris, size: `${r.size.w}x${r.size.h}` };
+};
+</script></html>

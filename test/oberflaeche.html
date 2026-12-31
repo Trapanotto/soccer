@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>Prüfseite Oberfläche</title></head><body>
+<!-- Lädt die echte index.html und ersetzt nur src/main.js durch ein vorgetäuschtes Spiel. ?bild=start|freundschaft|mehr|spiel|pause|halbzeit|ende|laden|fehler, sonst bedienbar. -->
+<script type="text/plain" id="attrappe">
+import { Ui } from './src/ui/ui.js';
+import { Input } from './src/ui/input.js';
+import { Sound } from './src/audio/sound.js';
+
+// ---- vorgetäuschte Liga ----
+const CLUBS = [
+  ['TuS Blechschaden', 'TUS', ['#7fb2de', '#f0f2f4'], ['abend', 'klar'], 'Thekenmannschaft. Treffen selten, dann aber das Schienbein.'],
+  ['SpVgg Grobmotorik', 'GRO', ['#5b2a86', '#e9e4d2'], ['abend', 'regen'], 'Viel Kraft, wenig Gefühl. Kommen zu spät, aber sie kommen.'],
+  ['FC Knochenbruch', 'FCK', ['#f2c314', '#12306e'], ['nacht', 'klar'], 'Der Erzrivale. Die Verbandskästen sind schon bestellt.'],
+  ['Dynamo Prellung', 'DYN', ['#8f1d2c', '#d9b64a'], ['abend', 'klar'], 'Schnell, eingespielt und schlecht gelaunt.'],
+  ['Lok Trümmerbruch', 'LOK', ['#0f6b6b', '#101214'], ['nacht', 'regen'], 'Fahren über alles, was auf dem Gleis steht.'],
+  ['Inter Exitus', 'EXI', ['#17181b', '#c8102e'], ['nacht', 'klar'], 'Meister der letzten neun Jahre. Niemand hat ein Rückspiel erlebt.'],
+].map(([name, short, colors, wx, text]) => ({ name, short, colors, wx, text }));
+const league = {
+  CLUBS, LIVES: 3, season: { stage: 2, lost: 1, cash: 3, titles: 1, log: ['3:1', '2:0'] },
+  nextClub: () => CLUBS[league.season.stage],
+  table: () => CLUBS.map((c, i) => ({ name: c.name, short: c.short, colors: c.colors, state: i < 2 ? 'won' : i === 2 ? 'now' : 'todo', result: league.season.log[i] })),
+  injured: () => ['Knochen (Schienbeinbruch, 3 Spiele)', 'Hackmann (Rotsperre, 1 Spiel)'],
+};
+
+// ---- vorgetäuschtes Spiel ----
+const team = (name, short, score, shots, fouls, ko) => ({ name, short, score, stats: { shots, fouls, ko } });
+let label = 'Schiri: neutral · Umschläge: 3';
+const match = {
+  teams: [team('SV Eisenbein', 'EIS', 2, 7, 9, 2), team('FC Knochenbruch', 'FCK', 1, 4, 12, 1)], poss: [58, 42], time: 98, half: 2, cfg: { half: 150 }, koWin: null,
+  tr: { on: true, cards: [[2, 0], [3, 1]], label: () => label },
+  all: [{ name: 'Eisen', fouls: 4, kos: 2, goals: 0 }, { name: 'Axt', fouls: 1, goals: 2 }, { name: 'Henker', fouls: 5, kos: 1, goals: 1 }],
+};
+const book = { title: null, text: 'Weiter geht es gegen Dynamo Prellung.', news: ['Karriereende: Maurer züchtet ab sofort Brieftauben. Für ihn kommt Zement aus der Jugend.', 'Bolzen ist wieder dabei.'] };
+
+// ---- Hintergrund: Rasen, Linien, Figuren ----
+const canvas = document.querySelector('#c'), g = canvas.getContext('2d'), man = { x: .5, y: .55 };
+function paint() {
+  const w = canvas.width = innerWidth, h = canvas.height = innerHeight;
+  g.fillStyle = '#1b2530'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 12; i++) { g.fillStyle = i % 2 ? '#5f8f3c' : '#6fa347'; g.fillRect(i * w / 12, h * .22, w / 12 + 1, h); }
+  g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 3; g.beginPath(); g.moveTo(w * .62, h * .22); g.lineTo(w * .55, h); g.ellipse(w * .585, h * .62, w * .13, h * .16, 0, 0, 7); g.stroke();
+  for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#f2f2f2' : '#f2c314'; g.fillRect((i * .37 % 1) * w, (.28 + i * .23 % .65) * h, 9, 26); }
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(man.x * w, man.y * h, 13, 0, 7); g.fill();
+}
+
+const T = window.T = { ui: new Ui({ league, squad: [] }), input: new Input(), sound: new Sound(), match, log: [], frames: [], events: [], context: { own: true, theirs: false, refNear: false, foulNear: false, canBribe: true }, setLabel: l => { label = l; } };
+const { ui, input, sound } = T;
+for (const e of ['start', 'resume', 'quit', 'setting']) ui.on(e, (...a) => T.events.push([e, ...a]));
+ui.on('start', () => { sound.start(); sound.volume(ui.settings.vol); ui.hud.names(match); ui.hud.score(match); ui.show(null); ui.hud.big('SV Eisenbein', 'gegen FC Knochenbruch · Nachtspiel', 2.5); });
+ui.on('resume', () => { ui.show(null); sound.sleep(false); }).on('quit', () => { ui.show('start'); });
+const paused = () => { sound.sleep(true); ui.show('pause', { match, league: true, begun: true, litres: 3.4 }); };
+
+const EDGES = ['pass', 'shoot', 'shootUp', 'lob', 'slide', 'elbow', 'fly', 'sw', 'bribe', 'threat', 'pause', 'cam', 'mute'];
+function frame() {
+  requestAnimationFrame(frame);
+  const o = input.read(Math.PI);
+  for (const e of EDGES) if (o[e]) T.log.push(e === 'shootUp' ? `shootUp z=${o.dir.z.toFixed(2)} x=${o.dir.x.toFixed(2)}` : e);
+  T.now = { x: o.dir.x, z: o.dir.z, mag: o.mag, sprint: o.sprint, shootHeld: o.shootHeld, passHeld: o.passHeld };
+  if (o.pause) { if (ui.screen === null) paused(); else if (ui.screen === 'pause') { ui.show(null); sound.sleep(false); } }
+  if (ui.screen === null) { input.setContext(T.context); match.time += 1 / 60; ui.hud.tick(match); man.x = (man.x + o.dir.x * .004 + 1) % 1; man.y = Math.min(.95, Math.max(.25, man.y + o.dir.z * .006)); }
+  paint();
+}
+
+const want = new URLSearchParams(location.search).get('bild');
+if (want !== 'laden') { ui.progress(1); ui.show('start'); } else ui.progress(.62, 'Spieler ziehen sich um');
+const play = () => { ui.hud.names(match); ui.hud.score(match); ui.show(null); };
+if (want === 'freundschaft' || want === 'mehr') ui.show(want);
+if (want === 'pause' || want === 'halbzeit') ui.show(want, { match, league: true, begun: true, litres: 3.4 });
+if (want === 'ende') ui.show('ende', { match, league: true, book, litres: 3.4 });
+if (want === 'fehler') ui.error('Die Grafik wurde zurückgesetzt. Bitte die Seite neu laden.');
+if (want === 'spiel') play();
+requestAnimationFrame(frame); T.ready = true;
+</script>
+<script>
+(async () => {
+  const code = document.getElementById('attrappe').textContent, html = await (await fetch('../index.html')).text();
+  const base = new URL('..', location.href).href;
+  const page = html.replace('<head>', `<head><base href="${base}">`).replace(/<link rel="modulepreload"[^>]*>\s*/g, '')
+    .replace('<script type="module" src="src/main.js"><\/script>', () => `<script type="module">${code.replace(/from '\.\//g, `from '${base}`)}<\/script>`);
+  document.open(); document.write(page); document.close();
+})();
+</script>
+</body></html>
