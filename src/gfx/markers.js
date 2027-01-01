@@ -54,6 +54,7 @@ export class Markers {
     this.vao = ctx.glx.vao([], ctx.glx.quadIndex()); this.head = new V3(); this.last = null; this.pulse = 0; }
   load(tier) { return this.ctx.glx.program('markers', VS, FS, { tier, light: true }); }
   prepare(tier) { this.load(tier); }
+  warm(tier) { return [[this.load(tier), ABOVE, this.vao, this.ctx.gl.UNSIGNED_SHORT], [this.load(tier), STATE.premul, this.vao, this.ctx.gl.UNSIGNED_SHORT]]; }
   setTier(tier) { this.prog = this.load(tier); }
 
   put(kind, x, y, z, r, cr, cg, cb, a, arc = 1, pow = 0, turn = 0) {
@@ -67,7 +68,7 @@ export class Markers {
     const on = frame.markers !== false && !!a && a.up && !(frame.slow > .3) && !m.bot && m.state !== 'break' && !(m.state === 'goal' && m.stT > 1.1);
     this.fade = clamp(this.fade + (on ? dt * 6 : -dt * 9), 0, 1); if (!on && this.fade <= 0 || !a) return;
     const face = Math.atan2(v.eye.x - a.pos.x, v.eye.z - a.pos.z), lens = 2 * Math.tan(v.fov * Math.PI / 360) / v.height,
-      dist = v.eye.distanceTo(a.pos), tall = 1.8 / (dist * lens), live = m.state === 'play';
+      dist = v.eye.distanceTo(a.pos), tall = 1.8 / (dist * lens), live = m.state === 'play' || !!m.taker();   // auch vor dem Pfiff, wenn er selbst ausführt
     // auf kleinen Bildern etwas größer, damit der Ring lesbar bleibt
     const grow = clamp(70 / tall, 1, 1.45), hurt = clamp((78 - a.health) / 60, 0, 1), k = this.fade;
     if (a !== this.last) { this.last = a; this.pulse = 1; } this.pulse = Math.max(0, this.pulse - dt * 4);

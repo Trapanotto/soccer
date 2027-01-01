@@ -29,15 +29,17 @@ export class Hud {
     this.minute = -1; this.refKey = ''; this.refWait = 0; this.hotUntil = 0;
   }
 
-  /** eine Zeile Kommentar; hot = wichtig */
-  feed(message, hot = 0) {
+  /** eine Zeile Kommentar; hot = wichtig; seconds: so lange steht sie und weicht nur Wichtigem */
+  feed(message, hot = 0, seconds = 0) {
     const now = performance.now();
     if (!hot && now < this.hotUntil) return;
-    this.hotUntil = hot ? now + HOT_GUARD : 0;
+    this.hotUntil = seconds ? now + seconds * 1000 : hot ? now + HOT_GUARD : 0;
     this.line.textContent = message;
     this.line.className = hot ? 'an heiss' : 'an';
-    clearTimeout(this.lineTimer); this.lineTimer = setTimeout(this.hideLine, LINE_TIME);
+    clearTimeout(this.lineTimer); this.lineTimer = setTimeout(this.hideLine, seconds * 1000 || LINE_TIME);
   }
+  /** nimmt genau diese Zeile weg, falls sie noch steht */
+  drop(message) { if (this.line.textContent === message) { this.hideLine(); this.hotUntil = 0; } }
 
   big(title, sub = '', seconds = 2) {
     this.wordTop.textContent = title; this.wordSub.textContent = sub || '';
@@ -72,10 +74,10 @@ export class Hud {
     clearTimeout(this.refTimer); this.refTimer = setTimeout(this.hideRef, 3200);
   }
 
-  /** Zeitlupe oder Wiederholung: blendet Zeile und Griffe aus, ein Tipp irgendwo überspringt. null beendet. */
-  cine(label) {
-    if (label === this.cineLabel) return;
-    const on = label !== null; this.cineLabel = label; this.band.textContent = label || '';
-    if (on) document.body.dataset.cine = ''; else delete document.body.dataset.cine;
+  /** Zeitlupe oder Wiederholung: blendet Stand und Griffe aus, ein Tipp überspringt. null beendet. close: Nahaufnahme, große Worte rücken an den oberen Rand */
+  cine(label, close = false) {
+    const on = label !== null; close = on && !!close; if (label === this.cineLabel && close === this.close) return;
+    this.cineLabel = label; this.close = close; this.band.textContent = label || '';
+    if (on) document.body.dataset.cine = close ? 'nah' : ''; else delete document.body.dataset.cine;
   }
 }

@@ -57,7 +57,7 @@ vec3 tonemap(vec3 x) {
 }
 vec3 grade(vec3 c) {
   float l = luma(c);
-  c = mix(vec3(l), c, 1.1);
+  c = mix(vec3(l), c, 1.02);
   c += (vec3(-.006, .0, .012) * (1. - l) + vec3(.012, .004, -.012) * l) * (1. - abs(2. * l - 1.));
   return sat(c);
 }
@@ -119,7 +119,7 @@ vec3 envFresnel(vec3 f0, float rough, float nv) {
   vec4 r = rough * vec4(-1., -.0275, -.572, .022) + vec4(1., .0425, 1.04, -.04);
   float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
   vec2 ab = vec2(-1.04, 1.04) * a + r.zw;
-  return f0 * ab.x + ab.y;
+  return f0 * ab.x + ab.y * sat(18. * f0.g);                // fast schwarze Stoffe spiegeln auch am Rand kaum
 }
 
 float ggx(vec3 N, vec3 L, vec3 V, float rough) {

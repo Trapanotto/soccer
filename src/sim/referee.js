@@ -60,6 +60,7 @@ export const referee = {
   /** vom Platz gestellt: er trabt zum Tunnel */
   off(p) {
     if (p.act) return; const { x, z } = p.pos; if (z < -F.hz - 1 && Math.abs(x) < 2.5) { p.gone = true; p.visible = false; return; }
+    if (z < 1.5 - F.hz && Math.abs(x) < 2.6) { p.want.set(-x, 0, -3); p.face = undefined; p.strafe = false; return; } // die letzten Schritte: go() hielte kurz vor dem Tunnel an
     this.m.go(p, clamp(x, -2, 2), z > -30 && Math.abs(x) > 8 ? z - 9 : -F.hz - 1.45, false, .8); p.face = undefined; p.strafe = false;
   },
 

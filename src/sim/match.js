@@ -1,7 +1,7 @@
 // Ein Spiel: Aufstellung, Spielphasen, Takt, Ruhebälle. Die übrigen Regeln hängen als Methoden am selben Match:
 // possession.js Ball annehmen und halten, passing.js Pässe und Schüsse, control.js Benutzer, ai.js Mitspieler und Gegner,
 // fouls.js Gewalt und Körper, trouble.js Folgen (Rache, Rudel, Schiedsrichter, Publikum).
-import { V3, F, clamp, pick, angDiff } from '../core/math.js';
+import { V3, F, clamp, pick, rnd, angDiff } from '../core/math.js';
 import { WX } from '../core/ground.js';
 import { Player } from './player.js';
 import { CLUBS } from './league.js';
@@ -89,7 +89,7 @@ export class Match {
   /** was der Benutzer gerade tun kann; für die Bedeutung der Bildschirmknöpfe */
   context(out) {
     const p = this.active, b = this.ball, o = b.owner, ref = this.tr.ref, law = this.tr.law && !!p;
-    out.own = !!o && o === p; out.theirs = !!o && o.team === this.teams[1];
+    out.own = !!o && o === p || !!this.taker(); out.theirs = !!o && o.team === this.teams[1];
     out.refNear = law && flat(p.pos, ref.pos) < 7; out.canBribe = this.tr.cash > 0 && this.tr.side !== 0;
     out.foulNear = !!p && p.up && !out.own && !!this.near(p, this.teams[1], 2.1);
     return out;
@@ -260,10 +260,11 @@ export class Match {
     }
     const k = s.p, d = flat(k.pos, b.pos), ready = this.stT > (s.pen ? 2.2 : 1.5) && d < 1.2 && k.free; if (!ready && this.stT < 5.5) return;
     if (d > 1.2) { k.pos.set(b.pos.x - s.t.dir * .6, 0, b.pos.z); k.act = null; }
-    k.yaw = Math.atan2(s.t.dir * F.hx - k.pos.x, -k.pos.z * .6); k.think = .5;
+    k.yaw = Math.atan2(s.t.dir * F.hx - k.pos.x, -k.pos.z * .6); k.think = 0;
     this.state = 'play'; this.stT = 0; this.set = null; if (this.tr.law) this.sound.at(this.tr.ref.pos).whistle(1);
     b.owner = b.last = k; b.lastTeam = s.t; b.safe = this.clock + .5;
     this.kicker = k; this.kickTeam = s.t.id; this.guard = 2.6; this.ring.x = s.x; this.ring.z = s.z; this.ring.r = s.pen ? 9 : 6.5;
+    if (s.pen && (s.t.id || this.bot)) this.shoot(k, rnd(.5, .75), pick([-1, 1]) * rnd(1.8, 3.1)); // vom Punkt, ohne erst näher heranzulaufen
   }
   /** Laufwege, während der Ball ruht */
   setAI(p) {

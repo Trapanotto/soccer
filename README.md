@@ -18,14 +18,14 @@ Lokal: `python3 serve.py`, dann http://localhost:8124 öffnen (anderer Port: `py
 | Grätsche (ohne Ball) | Grätsche | Leertaste | X |
 | Ellbogen, Kopfstoß | Ellbogen | F | RB |
 | Sprungtritt | auf Ellbogen nach oben wischen | E | LT |
-| Schiri bestechen, bedrohen | erscheint in seiner Nähe | B, R | Sticks drücken |
+| Schiri bestechen, bedrohen | erscheint nach Fouls in seiner Nähe | B, R | Sticks drücken |
 | Kamera, Ton, Pause | Pausenzeichen oben rechts | C, M, Esc | Back (Kamera), Start (Pause) |
 
-Einflug, Zeitlupe und Wiederholung überspringt jede Aktionstaste. Im Hochformat geht der Angriff nach oben, im Querformat nach rechts.
+Einflug, Zeitlupe und Wiederholung überspringt jede Aktionstaste. Im Hochformat geht der Angriff nach oben, im Querformat nach rechts; beim Drehen pausiert das Spiel.
 
 ## Was dich erwartet
 
-- **Liga:** sechs Vereine, jeder stärker und brutaler als der vorige. Ein Sieg bringt das nächste Spiel, nach drei Niederlagen ist die Saison vorbei. Aufgeben zählt als Niederlage. Der Stand liegt im Browser. Im Freundschaftsspiel sind Gegner, Brutalität und Wetter frei wählbar.
+- **Liga:** sechs Vereine, jeder stärker und brutaler als der vorige. Ein Sieg bringt das nächste Spiel, nach drei Niederlagen ist die Saison vorbei. Aufgeben zählt als Niederlage, im Rückstand die Seite neu zu laden auch. Der Stand liegt im Browser. Im Freundschaftsspiel sind Gegner, Brutalität und Wetter frei wählbar.
 - **Rache:** Opfer und Mitspieler merken sich den Täter. „Gejagt“ neben dem Namen heißt: Die Gegner haben es auf dich abgesehen. Nach harten Fouls kommt es zur Rudelbildung, bei der du mitschlagen kannst.
 - **Verletzungen:** Wer in der Liga k. o. geht, fehlt ein bis drei Spiele, kommt mit Narbe und Knieverband zurück und humpelt anfangs. Manche Karriere endet, dann rückt jemand aus der Jugend nach. Rot bedeutet ein Spiel Sperre.
 - **Publikum:** Fouls an der eigenen Mannschaft machen den Block wütend. Dann fliegen Becher, Flaschen, Klopapier und Bengalos, und irgendwann stürmen Fans den Platz.

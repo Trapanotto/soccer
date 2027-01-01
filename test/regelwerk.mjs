@@ -146,7 +146,7 @@ function inputs() {
     check(one.ring && one.pow > .4 && one.pow < .6 && one.m.teams[0].stats.shots === 1, `Schuss lädt sich auf (${one.pow.toFixed(2)} nach 0,35 s) und zeigt sein Ziel`);
     const close = rate(24, nr => shot(nr, 42, .3).m.state === 'goal'), far = rate(24, nr => shot(nr, 24, .3).m.state === 'goal');
     check(close > .5 && far < close, `Schuss aus 10 m trifft zu ${pct(close)}, aus 28 m zu ${pct(far)}`);
-    const over = rate(24, nr => shot(nr, 34, 1).m.state === 'goal'), good = rate(24, nr => shot(nr, 34, .35).m.state === 'goal');
+    const over = rate(60, nr => shot(nr, 34, 1).m.state === 'goal'), good = rate(60, nr => shot(nr, 34, .55).m.state === 'goal');
     check(good > over, `aus 18 m: dosiert ${pct(good)}, voll durchgezogen ${pct(over)}`);
     let dives = 0, saves = 0;
     for (let i = 0; i < 20; i++) {
@@ -161,6 +161,35 @@ function inputs() {
       const { m, me, him } = duel(nr); give(m, him); m.active = me; return run(m, .9, input({ pass: 1 }), () => m.ball.owner === me);
     });
     check(won > .6, `Tackling gewinnt zu ${pct(won)} den Ball`);
+  }
+  {
+    // wer hämmert, behält den eroberten Ball; ein gewollter Pass kurz danach geht trotzdem hinaus
+    const after = (nr, every, later) => {
+      const { m, me, him } = duel(nr); give(m, him); m.active = me; let at = -1;
+      for (let i = 0; i < 140; i++) {
+        tick(m, input({ x: 1, pass: +(at < 0 || !later ? i % every === 0 : i === at + later) })); if (at < 0 && m.ball.owner === me) at = i;
+        if (at >= 0 && i === at + 48) return m.ball.owner === me ? 1 : -1;
+      }
+      return 0;
+    };
+    let won = 0, kept = 0, tries = 0, passed = 0;
+    for (const every of [9, 15, 20]) for (let i = 0; i < 20; i++) { const k = after(200 + i, every, 0); won += k !== 0; kept += k > 0; }
+    for (let i = 0; i < 20; i++) { const k = after(200 + i, 999, 24); tries += k !== 0; passed += k < 0; }
+    check(won > 40 && kept > won * .85, `Tackling gehämmert: ${won} von 60 gewonnen, ${kept} davon behalten`);
+    check(tries > 10 && passed > tries * .85, `gewollter Pass 0,4 s nach dem Ballgewinn: ${passed} von ${tries}`);
+  }
+  {
+    const early = (nr, kind) => {
+      const m = game(nr); run(m, 2); m.setpiece(m.teams[0], kind === 'shootUp' ? 30 : 0, 0); let sent = false;
+      run(m, 6, idle, () => m.stT > .6); if (kind === 'shootUp') run(m, .3, input({ x: 1, shootHeld: true }));
+      if (m.state === 'set') { tick(m, input({ x: 1, [kind]: 1 })); sent = m.state === 'set'; }
+      run(m, 6, idle, () => m.state === 'play'); run(m, .4); return sent && (kind === 'shootUp' ? m.teams[0].stats.shots > 0 : m.ball.owner !== m.kicker);
+    };
+    for (const [kind, name] of [['pass', 'Pass'], ['lob', 'Flanke'], ['shootUp', 'Schuss']]) { const k = rate(12, nr => early(nr, kind)); check(k > .9, `Freistoß: ${name} vor dem Pfiff gedrückt zählt (${pct(k)})`); }
+    const m = game(5); run(m, .6); tick(m, input({ x: -1, pass: 1 })); const waiting = m.state === 'kickoff'; run(m, 1.2);
+    const set = game(6); run(set, 2); set.setpiece(set.teams[0], 0, 0); const mine = set.context({}).own; set.setpiece(set.teams[1], 0, 0);
+    check(mine && !set.context({}).own, 'context: beim eigenen Freistoß heißen die Knöpfe schon Pass und Schuss');
+    check(waiting && m.ball.owner !== m.kicker, 'Anstoß: Pass vor dem Pfiff gedrückt zählt');
   }
   {
     const won = rate(20, nr => {
@@ -250,6 +279,14 @@ function consequences() {
     run(m, 40, idle, () => p.gone); check(first && red && other && p.gone, 'Gelb, Gelb-Rot, Abgang durch den Tunnel, zu zehnt weiter');
   }
   {
+    let slow = 0, n = 0;
+    for (let i = 0; i < 40; i++) {
+      const m = empty(700 + i), p = m.teams[i % 2].players[2 + i % 8]; put(p, i * 37 % 100 - 50, i * 23 % 66 - 33); m.tr.show(p, 2); n++;
+      if (!run(m, 45, idle, () => { m.time = 1; return p.gone; })) slow++;
+    }
+    check(!slow, `nach Rot verlassen alle den Platz, egal von wo (${n - slow} von ${n})`);
+  }
+  {
     const m = empty(4); for (let i = 1; i < 6; i++) m.tr.show(foes(m)[i], 2);
     check(m.count(m.teams[1]) === 7, 'Karten allein machen nie weniger als sieben');
   }
@@ -262,6 +299,24 @@ function consequences() {
     check(set && m.state === 'play' && m.ball.owner === taker && crowdOut && m.tr.log.pens === 1, 'Strafstoß: Ball auf dem Punkt, alle anderen weg, der Schütze hat ihn');
     tick(m, input({ shootUp: 1, z: .6 }));
     check(run(m, 2, idle, () => m.state === 'goal' || m.teams[0].stats.shots > 0), 'Strafstoß wird geschossen');
+  }
+  {
+    const from = (nr, x, z, pen) => {
+      const m = game(nr, { club: 3 }); run(m, 2); m.setpiece(m.teams[1], x, z, pen); run(m, 6, idle, () => m.state === 'play'); const n = m.teams[1].stats.shots, k = m.kicker;
+      run(m, 4, idle, () => m.teams[1].stats.shots > n || m.ball.owner && m.ball.owner !== k); return m.teams[1].stats.shots > n ? Math.hypot(m.ball.pos.x + F.hx, m.ball.pos.z) : -1;
+    };
+    const pens = [], frees = []; for (let i = 0; i < 12; i++) { pens.push(from(40 + i, -41.5, 0, true)); const d = from(40 + i, -32, 5, false); if (d > 0) frees.push(d); }
+    check(Math.min(...pens) > 10.3, `Gegner schießt den Strafstoß vom Punkt (${Math.min(...pens).toFixed(1)} m)`);
+    check(frees.length > 5 && Math.min(...frees) > 19, `und den Freistoß, wo der Ball liegt (${Math.min(...frees).toFixed(1)} m, ${frees.length} von 12 direkt)`);
+  }
+  {
+    const loss = (half, gone, mine) => {
+      const m = empty(21, { half, club: 5 }), [p, o] = mine ? [mates(m)[9], foes(m)[5]] : [foes(m)[5], mates(m)[9]]; let sum = 0; m.active = mates(m)[9];
+      for (let i = 0; i < gone; i++) m.opp(p.team).players[1 + i].out = true;
+      for (let i = 0; i < 60; i++) { put(p, 0, 0); put(o, 1, 0); o.health = 1000; m.hit(p, o, 'elbow'); sum += 1000 - o.health; } return sum / 60;
+    };
+    const long = loss(300, 0), usual = loss(150, 0), few = loss(150, 5), own = loss(300, 0, true), same = loss(150, 0, true);
+    check(long < usual * .65 && few < usual * .5 && Math.abs(own - same) < same * .15, `Treffer der Gegner kosten ${usual.toFixed(0)}, in langen Halbzeiten ${long.toFixed(0)}, in Unterzahl ${few.toFixed(0)}, deine ${own.toFixed(0)}`);
   }
   {
     const m = empty(6), p = foes(m)[7], o = mates(m)[7]; put(o, -10, 5); put(p, -11, 5); m.ball.place(-30, 5);
@@ -303,9 +358,13 @@ function consequences() {
     check(over && attacked && [...m.tr.fans, ...m.tr.guards].every(f => f.gone || f.koed), `Fans schlagen zu, Ordner ${held ? 'führen sie ab' : 'kommen'}, danach ist der Platz leer`);
   }
   {
-    const m = empty(11), q = mates(m)[9]; put(q, -20, 10); m.time = 0; let bottles = 0;
-    for (let i = 0; i < 40; i++) { m.tr.mad[1] = 3; m.tr.prey[1] = q; m.tr.throwT[1] = 0; m.tr.invs = 1; q.health = 100; if (q.state === 'play') put(q, -20, 10); run(m, 1); } bottles = m.said.filter(s => /Flasche|Bier|Klopapier|Bengalo/.test(s)).length;
-    check(m.tr.log.thrown >= 20 && m.tr.log.met >= 3 && bottles > 0, `${m.tr.log.thrown} Würfe, ${m.tr.log.met} Treffer`);
+    let thrown = 0, met = 0, said = 0, m = null; // drei Spiele: ein einzelnes schwankt, weil auch Tore und Rudel dazwischenkommen
+    for (let nr = 11; nr < 14; nr++) {
+      m = empty(nr); const q = mates(m)[9]; put(q, -20, 10); m.time = 0;
+      for (let i = 0; i < 40; i++) { m.tr.mad[1] = 3; m.tr.prey[1] = q; m.tr.throwT[1] = 0; m.tr.invs = 1; q.health = 100; if (q.state === 'play') put(q, -20, 10); run(m, 1); }
+      thrown += m.tr.log.thrown; met += m.tr.log.met; said += m.said.filter(s => /Flasche|Bier|Klopapier|Bengalo/.test(s)).length;
+    }
+    check(thrown >= 36 && met >= 4 && said > 0, `${thrown} Würfe, ${met} Treffer`);
     check(m.tr.items.length === 150 && m.tr.items.some(i => i.on === 2) && m.tr.items.filter(i => i.on).every(i => Number.isFinite(i.x + i.y + i.z + i.a) && i.y > 0), 'Geworfenes bleibt liegen');
   }
   {

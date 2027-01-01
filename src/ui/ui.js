@@ -27,6 +27,7 @@ export class Ui {
     this.hud = new Hud(); this.listeners = Object.create(null); this.screen = 'laden'; this.data = {}; this.armedAt = 0;
     this.box = document.createElement('main'); this.box.id = 'menue'; document.body.append(this.box);
     this.box.addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.click(b); });
+    this.box.addEventListener('scroll', () => this.hintMore(), true); addEventListener('resize', () => this.hintMore());
     addEventListener('keydown', e => this.key(e));
     document.addEventListener('bg-nav', e => this.nav(e.detail));
   }
@@ -51,13 +52,16 @@ export class Ui {
     this.screen = screen; this.data = data; this.asked = 0;
     document.body.dataset.screen = screen || 'spiel';
     if (screen !== null && screen !== 'pause') this.hud.reset();
-    this.box.innerHTML = VIEWS[screen]?.(this, data) || '';
+    this.box.innerHTML = VIEWS[screen]?.(this, data) || ''; this.hintMore();
     const wait = HOLD[screen] || 0, first = (data.focus && this.box.querySelector(`[data-act="${data.focus}"]`)) || this.primary();
     this.armedAt = performance.now() + wait;
     if (first) first.focus({ preventScroll: true }); else document.activeElement?.blur();
     if (wait > 500 && first) { first.setAttribute('aria-disabled', 'true'); setTimeout(() => first.removeAttribute('aria-disabled'), wait); }
     document.dispatchEvent(new CustomEvent('bg-screen', { detail: screen }));
   }
+
+  /** unten ausblenden, solange beim Rollen noch etwas kommt */
+  hintMore() { const r = this.box.querySelector('.rolle'); r?.classList.toggle('weiter', r.scrollHeight - r.scrollTop - r.clientHeight > 12); }
 
   primary() { return this.box.querySelector('.haupt') || this.box.querySelector('button'); }
 
@@ -139,9 +143,9 @@ function nearest(from, list, to) {
 
 // ---- Inhalte ----
 const VIEWS = {
-  start(ui) {
+  start(ui, d) {
     const club = ui.league?.nextClub();
-    const next = club ? `<p><b>gegen ${esc(club.name)}</b><br>${esc(club.text)} ${weather(club.wx)}.</p>` : '';
+    const next = club ? `<p><b>gegen ${esc(club.name)}</b><br>${d.note ? esc(d.note) : `${esc(club.text)} ${weather(club.wx)}.`}</p>` : '';
     return `<section class="start">${main('liga', 'Anpfiff')}${next}<div class="zeile">${link('freundschaft', 'Freundschaft')}${link('mehr', 'Mehr')}</div></section>`;
   },
 
@@ -152,13 +156,13 @@ const VIEWS = {
 
   mehr(ui) {
     const device = CONTROLS[document.body.dataset.input] ? document.body.dataset.input : matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys';
-    return `<div>${link('start', 'Zurück')}</div><div class="rolle"><div class="mehr"><section><h3>Liga</h3>${ladder(ui)}</section>
+    return `<div>${link('start', 'Zurück')}</div><div class="rolle"><div class="mehr"><section><h3>Steuerung</h3><dl>${CONTROLS[device].map(([k, t]) => `<dt>${k}</dt><dd>${t}</dd>`).join('')}</dl></section>
       <section><h3>Einstellungen</h3>${SETTINGS.map(k => slider(ui, k)).join('')}</section>
-      <section><h3>Steuerung</h3><dl>${CONTROLS[device].map(([k, t]) => `<dt>${k}</dt><dd>${t}</dd>`).join('')}</dl></section>
+      <section><h3>Liga</h3>${ladder(ui)}</section>
       <section><h3>Nachweise</h3><p>Spielermodelle und Laufanimationen: Microsoft Rocketbox, <a href="assets/LICENSE-rocketbox.txt" target="_blank" rel="noopener">MIT-Lizenz</a>, © 2020 Microsoft.</p><p>Rasen: ambientCG Grass004, CC0.</p></section></div></div>`;
   },
 
-  pause: (ui, d) => result(ui, d, d.title || 'Pause', main('resume', 'Weiter'), link('quit', d.league ? 'Aufgeben' : 'Beenden')),
+  pause: (ui, d) => result(ui, d, d.title || 'Pause', main('resume', 'Weiter'), link('quit', d.league ? 'Aufgeben' : 'Beenden'), `<div class="zeile">${quick(ui, 'vol')}${quick(ui, 'cam')}</div>`),
   halbzeit: (ui, d) => result(ui, d, d.title || 'Halbzeit', main('resume', 'Zweite Halbzeit'), link('quit', d.league ? 'Aufgeben' : 'Beenden')),
   ende: (ui, d) => result(ui, d, d.title || d.book?.title || outcome(d.match), main(d.league ? 'liga' : 'frei', d.league ? 'Nächstes Spiel' : 'Revanche'), link('quit', 'Hauptmenü')),
 };
@@ -166,6 +170,11 @@ const VIEWS = {
 function choice(ui, key) {
   const o = OPTIONS[key];
   return `<div role="group" aria-label="${o.label}">${o.values.map(([v, text], i) => `<button type="button" data-key="${key}" data-value="${i}" aria-pressed="${ui.settings[key] === v}">${text}</button>`).join('')}</div>`;
+}
+
+/** Einstellung als leiser Link, schaltet reihum weiter */
+function quick(ui, key) {
+  const o = OPTIONS[key]; return `<button type="button" class="leise" data-key="${key}">${o.label}: <b>${o.values.find(v => v[0] === ui.settings[key])[1]}</b></button>`;
 }
 
 function slider(ui, key) {
@@ -190,11 +199,11 @@ function outcome(m) {
   return a.score === b.score ? 'Unentschieden' : a.score > b.score ? 'Sieg!' : 'Niederlage';
 }
 
-function result(ui, d, title, primary, quiet) {
+function result(ui, d, title, primary, quiet, more = '') {
   const m = d.match, [a, b] = m.teams;
   return `<section class="bilanz"><div class="rolle"><div><h2>${esc(title)}</h2>
     <p class="stand"><span>${esc(a.name)}</span> <b>${a.score}:${b.score}</b> <span>${esc(b.name)}</span></p>${aftermath(ui, d)}</div>
-    ${statistics(m, d.litres, ui.screen === 'ende')}</div><div class="zeile">${primary}${quiet}</div></section>`;
+    ${statistics(m, d.litres, ui.screen === 'ende')}</div><div class="zeile">${primary}${quiet}</div>${more}</section>`;
 }
 
 /** was das Spiel in der Liga bedeutet: d.book ist die Antwort von league.book(), d.note eine freie Zeile */

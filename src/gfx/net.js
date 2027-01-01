@@ -64,6 +64,7 @@ export class Nets {
   }
   load(tier) { return this.ctx.glx.program('net', VS, FS, { tier, light: true }); }
   prepare(tier) { this.load(tier); }
+  warm(tier) { return [[this.load(tier), STATE.alpha, this.vao, this.ctx.gl.UNSIGNED_SHORT]]; }
   setTier(tier) { this.prog = this.load(tier); }
   update(frame) { for (const n of this.nets) n.update(frame.dt); }
   drawTransparent() {

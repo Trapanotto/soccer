@@ -5,9 +5,13 @@ import { V3, F, clamp, damp, lerp, rnd, smooth } from './core/math.js';
 const DEG = Math.PI / 180, SIDE = Math.PI, BEHIND = Math.PI / 2;
 /** Spielkameras quer: Höhe, Abstand, Bildwinkel; die Höhe des Bildausschnitts beim Ball folgt daraus */
 const NEAR_CAM = { y: 10.6, z: 24, fov: 34 }, TV_CAM = { y: 22.5, z: 62, fov: 19 };
-const TALL_FOV = 54, TALL_WIDTH = [13.5, 21];              // hochkant: Bildwinkel und sichtbare Breite beim Ball in Metern
+/** Hochkant: Bildwinkel, sichtbare Breite beim Ball in Metern (nah, TV; auf 390 Bildpunkten), Neigung und Höhe des Balls im Bild (0 oben).
+ *  Flach geneigt werden die Figuren größer und das Bild reicht weiter nach vorn; steiler ist beides schlechter. */
+const TALL = { fov: 54, width: [17.5, 24], angle: 34 * DEG, ball: .6 };
+const TALL_GOAL = 11 * DEG;                              // vor dem gegnerischen Tor steiler, sonst füllt die Tribüne das halbe Bild
+const TALL_BACK = -66;                                   // weiter hinten stünde die Kamera im Oberrang
 const MAN = 1.8, MIN_MAN = 54, MIN_WIDTH = 24;           // Figurengröße (Meter, Bildpunkte) und Mindestbreite des Ausschnitts
-const LENS_FAR = 1.75, LENS_NEAR = 1.5;
+const LENS_FAR = 1.75, LENS_NEAR = 1.5, LENS_LONG = 5;   // so nah an der Linse steht niemand; LONG: in der Wiederholung, wo die Kamera weit weg steht
 const a1 = new V3(), a2 = new V3(), b1 = new V3(), spot = { x: 0, y: 0 };
 const ease = (rate, real) => 1 - Math.exp(-rate * real);
 /** wie weit etwas über den Bildrand (Hälfte l) hinausragt, höchstens l */
@@ -68,7 +72,7 @@ export class Camera {
   }
   /** halbe Bildbreite beim Ball in Metern */
   halfWidth() {
-    if (this.tall) return TALL_WIDTH[this.mode & 1] / 2;
+    if (this.tall) return TALL.width[this.mode & 1] / 2 * (this.width / 390) ** .4; // auf dem Tablet mehr Platz, auf kleinen Schirmen größere Figuren
     const tv = this.mode === 1, c = tv ? TV_CAM : NEAR_CAM, far = tv ? 64 : Math.hypot(c.y, c.z) * this.zoom;
     return Math.tan(c.fov / 2 * DEG) * (tv ? this.zoom : 1) * this.aspect * far;
   }
@@ -79,11 +83,13 @@ export class Camera {
     }
     this.glideTo(6, real); this.yaw = SIDE;
   }
-  /** hochkant: hoch hinter dem Ball, viel Platz nach vorn */
+  /** hochkant: hoch hinter dem Ball, viel Platz nach vorn; am Flügel rückt das Bild etwas zur Mitte, wo die anderen stehen */
   behind(real) {
-    const reach = TALL_WIDTH[this.mode & 1] / (2 * Math.tan(TALL_FOV / 2 * DEG) * this.aspect), x = clamp(this.focus.x + this.keep.x, -48, 47);
-    const z = clamp(this.focus.z + this.keep.z, -30, 30);
-    this.eye.set(Math.max(-66, x - reach * .74), reach * .67, z * .97); a1.set(x + 1, 0, z); this.fov = TALL_FOV;
+    const half = this.halfWidth(), t = Math.tan(TALL.fov / 2 * DEG), below = Math.atan((2 * TALL.ball - 1) * t), reach = half / (t * this.aspect) / Math.cos(below);
+    const x = clamp(this.focus.x + this.keep.x, -48, 47), side = clamp(this.focus.z + this.keep.z, -30, 30);
+    const z = clamp(side - clamp(side * .3, -half * .25, half * .25), this.focus.z - half * .8, this.focus.z + half * .8), angle = TALL.angle + TALL_GOAL * smooth(8, 40, x);
+    const back = Math.min(reach * Math.cos(angle), x - TALL_BACK), y = Math.sqrt(reach * reach - back * back);
+    this.eye.set(x - back, y, z); a1.set(x - back + y / Math.tan(Math.atan2(y, back) - below), 0, z); this.fov = TALL.fov;
     this.glideTo(6, real); this.yaw = BEHIND;
   }
   chase(match, real) {
@@ -97,7 +103,7 @@ export class Camera {
   freeThumbs(ball, real) {
     this.project(ball); const top = -1 + 2 * 185 * this.thumb / this.height, edge = 1 - 2 * 200 * this.thumb / this.width;
     const under = this.tall ? spot.y < top + .5 : Math.abs(spot.x) > edge - .12;
-    const want = under ? clamp((this.tall ? -1 + 2 * 290 * this.thumb / this.height : top) + .08 - spot.y + this.lift, 0, .8) : 0;
+    const want = under ? clamp((this.tall ? -1 + 2 * 255 * this.thumb / this.height : top) + .08 - spot.y + this.lift, 0, .8) : 0;
     this.lift = damp(this.lift, want, 5, real); if (this.lift < .004) return;
     const angle = Math.atan(this.lift * Math.tan(this.fov / 2 * DEG)); this.tilt(-angle);
   }
@@ -160,18 +166,19 @@ export class Camera {
     if (this.at.x * end > F.hx + .6) this.at.x = end * (F.hx + .6);
   }
 
-  /** in Nahaufnahmen darf niemand in der Linse oder direkt vor dem Motiv stehen; a und b bleiben immer sichtbar */
-  clearLens(cast, on, a, b, line) {
+  /** in Nahaufnahmen darf niemand in der Linse oder direkt vor dem Motiv stehen; a und b bleiben immer sichtbar.
+   *  line: auch die Sicht aufs Motiv freihalten, bis 3 m vor der Linse; far: bis kurz vor das Motiv (Wiederholung) */
+  clearLens(cast, on, a, b, line, far = false) {
     a1.copy(this.at).sub(this.pos); const D = a1.length() || 1; a1.divideScalar(D);
     for (let i = 0; i < cast.length; i++) {
       const p = cast[i]; if (p.gone) continue;
-      const hide = on && p !== a && p !== b && this.blocks(p, a1, D, line);
+      const hide = on && p !== a && p !== b && this.blocks(p, a1, D, line, far);
       if (hide !== !!p.lensHid) { p.lensHid = hide; p.visible = !hide; } else if (hide) p.visible = false;
     }
   }
-  blocks(p, way, D, line) {
+  blocks(p, way, D, line, far) {
     p.bonePos('Spine2', b1); b1.sub(this.pos); const along = b1.dot(way), d = b1.length(), off = Math.sqrt(Math.max(0, d * d - along * along));
-    return d < (p.lensHid ? LENS_FAR : LENS_NEAR) || line && along > 0 && along < Math.min(3, D * .75) && off < .32 + along * .1;
+    return d < (far && D > 12 ? LENS_LONG : LENS_NEAR) * (p.lensHid ? LENS_FAR / LENS_NEAR : 1) || line && along > 0 && (far ? along < D - 3.5 && off < (p.lensHid ? .8 : .55) + along / D * .5 : along < Math.min(3, D * .75) && off < .32 + along * .1);
   }
 }
 

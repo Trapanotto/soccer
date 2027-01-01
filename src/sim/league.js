@@ -8,7 +8,7 @@ const kit = (shirt, second, more = {}) => ({
 /** diff: Spielstärke 0..1, aggr: Härte, tough: Nehmerqualität, bent: Chance, dass der Schiri schon bezahlt ist */
 export const CLUBS = [
   {
-    name: 'TuS Blechschaden', short: 'TUS', wx: ['abend', 'klar'], diff: .06, aggr: .3, tough: .95,
+    name: 'TuS Blechschaden', short: 'TUS', wx: ['abend', 'klar'], diff: .26, aggr: .3, tough: .95,
     color: '#7fb2de', fans: ['#7fb2de', '#e8ecf0'], gk: '#e2561b',
     kit: kit('#7fb2de', '#f0f2f4', { pattern: 'stripes', ink: '#14283c', trim: '#14283c', shortInk: '#14283c',
       sponsor: 'BEULENDOKTOR' }),
@@ -16,14 +16,14 @@ export const CLUBS = [
     squad: ['Kotflügel', 'Delle', 'Rost', 'Auspuff', 'Zündler', 'Keilriem', 'Kolben', 'Vergaser', 'Tacho', 'Hupe', 'Beule'],
   },
   {
-    name: 'SpVgg Grobmotorik', short: 'GRO', wx: ['abend', 'regen'], diff: .24, aggr: .45, tough: 1,
+    name: 'SpVgg Grobmotorik', short: 'GRO', wx: ['abend', 'regen'], diff: .38, aggr: .45, tough: 1,
     color: '#7d45b0', fans: ['#6a2f9c', '#e4dcc0'], gk: '#c9d3da',
     kit: kit('#5b2a86', '#e9e4d2', { sponsor: 'MUSKELKATER' }),
     text: 'Viel Kraft, wenig Gefühl. Kommen zu spät, aber sie kommen.',
     squad: ['Tapsig', 'Pranke', 'Rempler', 'Schubser', 'Trampel', 'Bolzer', 'Wucht', 'Stampfer', 'Holzfuß', 'Grobian', 'Rammbock'],
   },
   {
-    name: 'FC Knochenbruch', short: 'FCK', wx: ['nacht', 'klar'], diff: .42, aggr: .55, tough: 1.05,
+    name: 'FC Knochenbruch', short: 'FCK', wx: ['nacht', 'klar'], diff: .5, aggr: .55, tough: 1.05,
     color: '#f2c314', fans: ['#e0b414', '#12306e'], gk: '#e2561b',
     kit: kit('#f2c314', '#12306e', { pattern: 'sash', sponsor: 'PFLASTERKÖNIG' }),
     text: 'Der Erzrivale. Die Verbandskästen sind schon bestellt.',
@@ -37,14 +37,14 @@ export const CLUBS = [
     squad: ['Bluterguss', 'Quetsch', 'Stauch', 'Zerrung', 'Hämatom', 'Veilchen', 'Krampf', 'Schwellung', 'Humpel', 'Wadenbeiß', 'Stich'],
   },
   {
-    name: 'Lok Trümmerbruch', short: 'LOK', wx: ['nacht', 'regen'], diff: .9, aggr: .75, tough: 1.2,
+    name: 'Lok Trümmerbruch', short: 'LOK', wx: ['nacht', 'regen'], diff: .85, aggr: .75, tough: 1.2,
     color: '#1d9c94', fans: ['#0f6b6b', '#101214'], bent: .5, gk: '#f2c314',
     kit: kit('#0f6b6b', '#101214', { pattern: 'stripes', ink: '#f2f2ee', shortInk: '#f2f2ee', sponsor: 'GIPSWERK OST' }),
     text: 'Fahren über alles, was auf dem Gleis steht.',
     squad: ['Prellbock', 'Weiche', 'Kessel', 'Schwelle', 'Amboss', 'Hammerl', 'Bremser', 'Dampf', 'Funke', 'Entgleis', 'Schiene'],
   },
   {
-    name: 'Inter Exitus', short: 'EXI', wx: ['nacht', 'klar'], diff: 1, aggr: .85, tough: 1.3,
+    name: 'Inter Exitus', short: 'EXI', wx: ['nacht', 'klar'], diff: .93, aggr: .85, tough: 1.3,
     color: '#d8dade', fans: ['#17181b', '#c8102e'], bent: .8, gk: '#c8e010',
     kit: kit('#17181b', '#c8102e', { pattern: 'sash', ink: '#f4f4f0', shorts: '#17181b', shortInk: '#f4f4f0',
       sponsor: 'BESTATTER MOOS' }),

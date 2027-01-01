@@ -55,8 +55,8 @@ export const possession = {
     for (const q of this.opp(o.team).players) {
       if (!q.free || !q.up || q.cool > 0 || flat(q.pos, b.pos) >= .75) continue;
       if (Math.abs(angDiff(q.yaw, Math.atan2(b.pos.x - q.pos.x, b.pos.z - q.pos.z))) >= 1.3) continue;
-      if (rand() >= dt * (this.isUser(q) ? 4 : 1 + 2.6 * this.skillOf(q.team)) * (1.5 - o.skill)) continue;
-      b.owner = q; b.lastTeam = q.team; o.cool = .5; q.team.recv = null; this.sound.at(b.pos).touch(); return;
+      if (rand() >= dt * (this.isUser(q) ? 4 : 1.9 + 1.7 * this.skillOf(q.team)) * (1.5 - o.skill)) continue;
+      b.owner = q; b.lastTeam = q.team; o.cool = .5; if (this.isUser(q)) { this.wonAt = this.clock; q.queued = null; } q.team.recv = null; this.sound.at(b.pos).touch(); return;
     }
   },
 

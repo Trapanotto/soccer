@@ -79,6 +79,11 @@ export class BallView {
     };
   }
   prepare(tier) { this.load(tier); }
+  warm(tier) {
+    const P = this.load(tier), S = this.ctx.gl.UNSIGNED_SHORT, { vao } = this.plain;
+    const list = [[P.ball, STATE.opaque, vao, S], [P.flat, STATE.premul, this.none, 0], [P.trail, STATE.premul, this.none, 0]];
+    if (P.shadow) list.push([P.shadow, STATE.shadow, vao, S, 'shadow']); return list;
+  }
   setTier(tier) { this.prog = this.load(tier); }
   setMatch() { this.points.fill(0); this.hot = 0; }
 

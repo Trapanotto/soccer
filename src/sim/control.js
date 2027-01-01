@@ -3,6 +3,7 @@ import { V3, F, clamp, lerp, rnd } from '../core/math.js';
 import { hyp, flat, risen } from './common.js';
 
 const ORDER_MAX = 4;                                   // so viele Mitspieler stehen beim Wechsel zur Wahl
+const SERIES = .36;                                    // Sekunden: so dicht folgen die Drücke, wenn jemand beim Tackling hämmert
 const aim = new V3(), passTo = new V3();
 
 export const control = {
@@ -14,6 +15,8 @@ export const control = {
     this.switchCool = 0; this.swAt = -9; this.swList = []; this.swIndex = -1;
     this.mine = null; this.turned = -9;                // haben wir den Ball? wann ging er verloren?
     this.heading = 99; this.steady = 0;                // gerastete Richtung des Steuerknüppels und wie lange sie steht
+    this.wonAt = -9; this.jabT = -9;                   // wann du den Ball erobert und wann du zuletzt nach ihm getreten hast
+    this.armed = false;                                // Schuss vor dem Pfiff: erst, wenn die Taste neu gedrückt wurde
     this.helpT = 0; this.helpHeading = 99; this.huntT = 0; this.hintT = 0; this.hintF = 0; this.rookT = 0;
   },
 
@@ -33,7 +36,8 @@ export const control = {
     this.showNext(p, own, inp, dt); this.feelStick(inp, dt);
     if (this.state === 'goal' && p === this.scorer) return;
     if (!live) {
-      this.pow = 0; this.aimMate = this.aimShot = null; p.want.set(0, 0, 0); p.face = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z); return;
+      if (!this.prepare(inp, dt)) { this.pow = 0; this.aimMate = this.aimShot = null; }
+      p.want.set(0, 0, 0); p.face = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z); return;
     }
     this.hints(p, inp, own, theirs);
     this.steer(p, inp, dt, own, hunt); this.showAim(p, own, dt);
@@ -88,7 +92,7 @@ export const control = {
     if (moving) aim.copy(inp.dir).normalize(); else aim.set(Math.sin(p.yaw), 0, Math.cos(p.yaw));
     p.face = !moving && !own ? Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z) : undefined;
     if (!p.free) return;
-    p.want.copy(inp.dir).multiplyScalar(p.maxSpeed(inp.sprint && p.stam > .03) * (own ? inp.sprint ? .89 : .94 : 1));
+    p.want.copy(inp.dir).multiplyScalar(p.maxSpeed(inp.sprint && p.stam > .03) * (own ? inp.sprint ? .86 : .94 : 1));
     if (p.team.recv === p && !b.owner && !b.held) {
       this.chase(p, 1); if (moving) p.want.addScaledVector(inp.dir, 2);
     } // dem Pass entgegen, Lenken biegt den Lauf nur
@@ -101,7 +105,7 @@ export const control = {
     const dx = o.pos.x + o.vel.x * T + ax * off - p.pos.x, dz = o.pos.z + o.vel.z * T + az * off - p.pos.z, e = hyp(dx, dz) || 1;
     const speed = Math.min(p.maxSpeed(p.stam > .03 && (d > 2.4 || inp.sprint)), e * 6 + hyp(o.vel.x, o.vel.z) * .5) / e;
     p.want.set(dx * speed, 0, dz * speed); if (moving) p.want.addScaledVector(inp.dir, 1.6);
-    p.face = Math.atan2(B.x - p.pos.x, B.z - p.pos.z); if (p.cool <= 0 && flat(B, p.pos) < 1.35) this.tackle(p);
+    p.face = Math.atan2(B.x - p.pos.x, B.z - p.pos.z); if (p.cool <= 0 && flat(B, p.pos) < 1.35) this.tackle(p, true);
   },
 
   // ---------- Knöpfe ----------
@@ -110,20 +114,40 @@ export const control = {
   },
   buttons(p, inp, dt, own, theirs) {
     const b = this.ball, pow = this.charge(inp, dt, own || !theirs), q = p.queued;
-    if (own && p.free && q) { p.queued = null; if (this.clock - q.at < .45) this.perform(p, q); } // einen Moment zu früh gedrückt zählt trotzdem
-    this.aimShot = null;
-    if (own && inp.shootHeld && hyp(F.hx * p.team.dir - p.pos.x, p.pos.z) < 40) {
-      this.aimShot = this.shotSpot; this.aimShot.z = this.corner(p); this.aimShot.pow = clamp(pow, .12, 1);
-    }
-    if (inp.pass) { if (!theirs) this.request(p, 'pass', own, 0); else if (p.free && flat(b.pos, p.pos) < 2.6) this.tackle(p); }
+    if (own && p.free && q) { p.queued = null; if (q.whistle ? p === this.kicker && this.stT < .6 : this.clock - q.at < .45) this.perform(p, q); } // einen Moment zu früh gedrückt zählt trotzdem
+    this.showShot(p, own && inp.shootHeld, pow);
+    if (inp.pass && !this.jab(own, theirs)) { if (!theirs) this.request(p, 'pass', own, 0); else if (p.free && flat(b.pos, p.pos) < 2.6) this.tackle(p); }
     if (inp.lob) this.request(p, 'lob', own, 0, theirs);
     if (inp.shootUp) this.request(p, 'shoot', own, clamp(pow, .12, 1), theirs);
     if (!p.free) return; const way = inp.dir.lengthSq() > .02 ? aim : null;
     if (inp.slide && !own) this.slide(p, way); else if (inp.elbow) this.strike(p); else if (inp.fly) this.fly(p, way);
   },
+  showShot(p, on, pow) {
+    this.aimShot = on && hyp(F.hx * p.team.dir - p.pos.x, p.pos.z) < 40 ? this.shotSpot : null; if (!this.aimShot) return;
+    this.shotSpot.z = this.corner(p); this.shotSpot.pow = clamp(pow, .12, 1);
+  },
+  /** Tackling und Pass liegen auf derselben Taste: wer hämmert, bis er den Ball hat, will ihn nicht gleich wieder hergeben */
+  jab(own, theirs) {
+    const now = this.clock, since = now - this.wonAt, late = since < .3 || now - this.jabT < SERIES && (!own || since < 1.2);
+    if (theirs || late) this.jabT = now; return late && !theirs;
+  },
+  /** der eigene Mann, der gleich Anstoß, Freistoß oder Strafstoß ausführt */
+  taker() {
+    if (this.bot) return null; return this.state === 'set' ? !this.set.t.id && this.set.p || null : this.state === 'kickoff' && !this.kickTeam ? this.kicker : null;
+  },
+  /** Anstoß und Ruheball: was vor dem Pfiff gedrückt wird, geschieht mit dem Pfiff; der Schuss lädt schon auf */
+  prepare(inp, dt) {
+    const s = this.set, k = this.taker(); if (!k) return false;
+    const armed = this.armed; if (!inp.shootHeld) this.armed = true;
+    if (this.stT < .3) { this.armed = !inp.shootHeld; return false; } // was noch zum Spiel davor gehört, zählt nicht
+    if (inp.dir.lengthSq() > .02) aim.copy(inp.dir).normalize(); else if (s) aim.set(k.team.dir * F.hx - s.x, 0, -s.z).normalize(); else aim.set(k.team.dir, 0, 0);
+    const pow = this.charge(inp, dt, armed, .8), kind = inp.pass ? 'pass' : inp.lob ? 'lob' : inp.shootUp && armed ? 'shoot' : '';
+    if (kind) k.queued = { at: this.clock, kind, pow: clamp(pow, .12, 1), aim: aim.clone(), whistle: true };
+    this.showAim(k, true, dt); this.showShot(k, armed && inp.shootHeld, pow); return true;
+  },
   /** Schuss aufladen; liefert die Kraft auch noch in dem Bild, in dem losgelassen wird */
-  charge(inp, dt, may) {
-    if (inp.shootHeld && may) this.pow = Math.min(1, this.pow + dt / .7);
+  charge(inp, dt, may, most = 1) {
+    if (inp.shootHeld && may) this.pow = Math.min(most, this.pow + dt / .7);
     const pow = this.pow; if (!inp.shootHeld) this.pow = 0; return pow;
   },
   /** sofort ausführen oder vormerken, falls er den Ball gleich bekommt */

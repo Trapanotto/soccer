@@ -39,6 +39,7 @@ export class Sky {
   constructor(ctx) { this.ctx = ctx; }
   load(tier) { return this.ctx.glx.program('sky', VS, FS, { tier, light: true }); }
   prepare(tier) { this.load(tier); }
+  warm(tier) { return [[this.load(tier), STATE.sky, null, 0]]; }
   setTier(tier) { this.prog = this.load(tier); }
   drawSky(view) {
     if (!view.sky || !this.prog.use()) return;

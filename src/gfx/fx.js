@@ -215,7 +215,7 @@ void main() {
     a = (1. - r) * smoothstep(.15, .75, n * (1.25 - r * .6)) * vCol.a; c = vCol.rgb * light * (k == 6 ? 1. : 1.15);
   } else {
     vec3 S = cross(normalize(vAlong), V), N = normalize(S * vUv.x + normalize(vAlong) * vUv.y + V * sqrt(max(1. - r, 0.)));
-    a = vCol.a; c = shade(vP, N, V, vCol.rgb, k == 0 ? .34 : k == 1 ? .16 : .8, k == 0 ? .03 : k == 1 ? .05 : .02, 1.); if (k == 1) a *= .55;
+    a = vCol.a; c = shade(vP, N, V, vCol.rgb, k == 0 ? .42 : k == 1 ? .16 : .8, k == 0 ? .014 : k == 1 ? .05 : .02, 1.); if (k == 1) a *= .55;
     a *= smoothstep(1., .8, r);
   }
   o = finishPremul(fogged(c, vP), a);
@@ -244,10 +244,12 @@ void main() {
     bool pool = cell > 3.5; float t = .5 + (n - .5) * (pool ? .22 : .42), deep = smoothstep(.62, .92, h);
     a = smoothstep(t - .06 - fw, t + .06 + fw, h) * mix(.82, .97, deep);
     vec3 thin = vec3(.13, .003, .005), thick = pool ? vec3(.04, .0012, .002) : vec3(.075, .0018, .003);
+    vec3 dry = mix(thin, thick, deep) * (uKeyCol.rgb * uKeyDir.y * shadowAt(vP, N) + uAmbUp.rgb);
 #if TIER >= 1
     vec2 g = vec2(vnoise(vP.xz * 21.) - .5, vnoise(vP.xz * 21. + 9.) - .5) * (pool ? .07 : .25); N = normalize(vec3(g.x, 1., g.y));
 #endif
     c = shade(vP, N, V, mix(thin, thick, deep), pool ? mix(.4, .13, deep) : .36, .035, 1.) * vec3(1., .82, .82);
+    c = mix(c, dry, max(far, smoothstep(6., 16., distance(uEye.xyz, vP))));   // von weitem zählt die Farbe, nicht der Glanz
   }
   o = finishPremul(fogged(c, vP), a * vK.y);
 }`;
@@ -260,7 +262,8 @@ export class Fx {
     // Teilchen: x y z Größe | vx vy vz Dämpfung | r g b Deckkraft
     this.p = new Float32Array(N * 12); this.kind = new Uint8Array(N); this.age = new Float32Array(N); this.life = new Float32Array(N);
     this.live = new Uint8Array(N); this.i = 0; this.alive = 0;
-    this.out = new Float32Array(N * 12); this.partTex = glx.texture({ w: ROW * 3, h: Math.ceil(N / ROW), internal: gl.RGBA32F, filter: false });
+    this.out = new Float32Array(Math.ceil(N / ROW) * ROW * 12);   // volle Zeilen, so wird hochgeladen
+    this.partTex = glx.texture({ w: ROW * 3, h: Math.ceil(N / ROW), internal: gl.RGBA32F, filter: false });
     this.d = new Float32Array(Math.ceil(M * 2 / DROW) * DROW * 4);
     this.decalTex = glx.texture({ w: DROW, h: Math.ceil(M * 2 / DROW), internal: gl.RGBA32F, filter: false });
     this.next = 0; this.used = 0; this.row0 = 1e9; this.row1 = -1;
@@ -273,6 +276,7 @@ export class Fx {
     return { part: glx.program('particles', PART_VS, PART_FS, o), decal: glx.program('decals', DECAL_VS, DECAL_FS, o) };
   }
   prepare(tier) { this.load(tier); }
+  warm(tier) { const P = this.load(tier), S = this.ctx.gl.UNSIGNED_SHORT; return [[P.part, STATE.premul, this.quads, S], [P.decal, STATE.premul, this.quads, S]]; }
   setTier(tier) { this.prog = this.load(tier); this.cap = CAPS[tier]; this.decals = DECALS[tier];
     for (let i = this.cap; i < CAPS[3]; i++) this.live[i] = 0; this.i %= this.cap; this.next %= this.decals; }
 

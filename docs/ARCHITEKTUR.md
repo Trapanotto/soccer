@@ -111,7 +111,7 @@ Muster (nur id 1, X von 350 aus): `stripes` `mod(floor((X - 338) / 24), 2) != 0`
 ### Kopf
 Keine eigene Maske, alles folgt aus der Farbe `t` (sRGB, `hell` wie oben) und dem Ort:
 - Haar (Glanz, nass): `clamp((.3 - hell) / .12, 0., 1.)`, der Rest ist Haut.
-- Haarfarbe: Stärke `h = clamp((.34 - hell) / .1, 0., 1.)`, aber 0 bei Y > 330, bei `(t.r - t.b) / t.r > .75` und im Augenfeld 285 < X < 415, 178 < Y < 330. Ziel `HAIR * g`, `g = min(1., .1 + hell * 2.7)`, bei schwarz `hell * 1.1`. `HAIR`: schwarz (70, 64, 62), blond (255, 205, 118), rot (205, 92, 38), grau (190, 188, 184).
+- Haarfarbe: Stärke `h = clamp((.34 - hell) / .1, 0., 1.)`, aber 0 bei Y > 330, bei `(t.r - t.b) / t.r > .75` und im Augenfeld 285 < X < 415, 178 < Y < 330. Ziel `HAIR * g`, `g = min(1., .1 + hell * 2.9)`, weicher Rand, Ohr ausgenommen, bei schwarz `hell * 1.1`. `HAIR`: schwarz (70, 64, 62), blond (226, 186, 130), rot (205, 92, 38), grau (190, 188, 184).
 - Bart: `q = (X - 350) / 128`, erlaubt bei `q * q + pow((Y - 262) / 104, 2.) < 1.` und Y > (|q| > .82 ? 215 : 262 + (1 - |q|) * 18), dazu Oberlippe |X - 350| < 40, 252 < Y < 271; nie im Mund `length(vec2((X - 350) / 36, (Y - 282) / 11)) < 1.`
 - `hair1`: Deckkraft nie unter 24/255 (Farbe bleibt am Rand erhalten), Schnitt bei 0,4. Blond: Farbe mal (5, 3, 1,3), rot: mal (3,4, 1,2, 0,5), linear.
 
@@ -120,10 +120,10 @@ Keine eigene Maske, alles folgt aus der Farbe `t` (sRGB, `hell` wie oben) und de
 |---|---|---|
 | 0 | sehr schwach, Software | direkt auf die Leinwand, Kreisschatten, wenige gezeichnete Zuschauer, 0,5 bis 1,0 Auflösung |
 | 1 | normale Handys | kleine Schattenkarte, mehr Publikum |
-| 2 | gute Handys, Laptops | HDR, Bloom, weiche Schatten, HD-Texturen, Gras in Nahaufnahmen |
-| 3 | starke Rechner | 4x MSAA, große Schatten, Lichtkegel, volles Publikum, dichtes Gras, Spiegelungen, Tiefenschärfe |
+| 2 | gute Handys, Laptops | HDR, 4x MSAA (Handy 2x), Bloom, weiche Schatten, HD-Texturen, Gras in Nahaufnahmen |
+| 3 | starke Rechner | 4x MSAA, große Schatten, Lichtkegel, volles Publikum, dichtes Gras, Spiegelungen, Tiefenschärfe, Umgebungsverdeckung (halbe Auflösung) |
 
-Die Startstufe wird geschätzt, danach regelt `quality.js`: zuerst Auflösung, dann Stufe. Nie sichtbares Hin und Her.
+Die Startstufe wird geschätzt, danach regelt `quality.js`: zuerst Bildziel über 60, dann Auflösung, dann Stufe. Der Takt kommt aus den Zeitstempeln der letzten Bilder. Wirkt weniger Auflösung nicht (30er-Deckel, Prozessor), kommt sie zurück und das Ziel wird 30. Nach 30 ruhigen Sekunden wird eine Stufe mehr probiert (Handys höchstens 2, Apple-Handys beginnen mit 1); scheitert das, verdoppelt sich die Wartezeit.
 
 `renderer = new Renderer(canvas, core, textures, tier)`, `renderer.setMatch(match)`, `renderer.weather({night, wet, fans: [c1, c2]})`, `renderer.frame({ match, camera, dt, time, dof, hurt, slow, markers })`, `renderer.resize()`, `renderer.setTier(n)`, `renderer.fx`, `renderer.stage`.
 `camera = { pos: V3, at: V3, fov: Grad, roll }`.
@@ -135,14 +135,18 @@ Die Startstufe wird geschätzt, danach regelt `quality.js`: zuerst Auflösung, d
 - `ui = new Ui({ league, squad })` (Modul `sim/league.js`, Namen der eigenen elf); `ui.hud`, `ui.settings`, `ui.screen`, `ui.show(bild, daten)`, `ui.progress(0..1, text)`, `ui.error(text)`, `ui.on(ereignis, fn)`, `ui.set(schlüssel, wert)` (prüft, speichert, meldet `setting`).
 - Ereignisse: `start(mode)` mit `'liga'|'frei'` (auch „Nächstes Spiel“ und „Revanche“), `resume`, `quit` (Rückfrage ist schon erledigt), `setting(schlüssel, wert)`. Wechsel der Bilder macht der Ablauf mit `show`, nur Start, Freundschaft und Mehr wechselt die Oberfläche selbst.
 - Daten für `pause`, `halbzeit`, `ende`: `{ match, league: bool, begun: bool, litres, book?, note?, title? }`; `book` ist die Antwort von `league.book()`.
-- `hud` zusätzlich: `reset()`, `cine(text | null)` für Zeitlupe und Wiederholung (blendet Zeile und Griffe aus, ein Tipp irgendwo meldet `pass`).
+- `hud` zusätzlich: `reset()`, `feed(text, wichtig, sekunden)`, `drop(text)` nimmt genau diese Zeile weg, `cine(text | null, nah)` für Einflug, Zeitlupe und Wiederholung (blendet Stand und Griffe aus; mit `nah` rückt das große Wort klein an den oberen Rand und die Zeile schweigt). Ein Tipp überspringt (meldet `pass`); ein Finger, der links liegen bleibt, wird stattdessen schon zum Stick.
 - `input.read(camYaw)` jedes Bild aufrufen, auch im Menü (Gamepad). Liefert immer dasselbe Objekt. `input.setContext({ own, theirs, refNear, foulNear, canBribe })`, `input.device` `'touch'|'keys'|'pad'`. `pause` kommt nur als Kante, Weiter per Taste behandelt der Ablauf.
+- Daten für `start`: `{ note? }`, eine Zeile statt der Vereinsbeschreibung.
 - Intern: `document`-Ereignisse `bg-screen` und `bg-nav`, `body[data-screen|data-input|data-cine]`.
 - `sound` zusätzlich: `excite(0..1)` für die Stimmung, darf jedes Bild gerufen werden.
 
 ## Bühne (Ergänzung)
 - `src/gfx/scene.js` (`SceneRenderer`) zeichnet die Kulisse und legt die Schnittstelle der Zusatzmodule fest (im Kopf der Datei beschrieben). `renderer.js` hängt nur Figuren, Ball, Effekte, Kleinteile und Markierungen ein.
 - Zusatzmodule dürfen `prepare(tier)` haben: Programme der neuen Stufe vorab anfordern. Umgeschaltet wird erst, wenn alle fertig sind; in `setTier` nichts übersetzen, was dort nicht angefordert wurde.
+- Dazu `warm(tier)`: Liste `[Programm, Zustand, VAO, Indextyp, Ziel?]` aller Zeichenarten. Der erste Aufruf jeder Art kostet 30 bis 350 ms, deshalb zeichnet `scene.js` sie vorher unsichtbar, eine je zweitem Bild; ein Stufenwechsel wartet darauf. Neue Effekte dort eintragen.
+- `glx.pump()` übersetzt in der Reihenfolge `FIRST` (Rasen und Figuren zuerst).
+- Bilder werden nach dem Hochladen mit `close()` freigegeben; nach einem Grafikverlust lädt `scene.js` sie neu. Trikots sind auf Handys 512 statt 1024 Bildpunkte groß.
 - Zusätzlich am Renderer: `setTextures(texturen)` (scharfe Fassung nachladen), `setQuality('auto' | 0..3)`, `ready`, `stats { gpu, cpu, calls, tris }`, `stage { excite, goalFor(team), nets[0 | 1].push(pos, vel) }`.
 - Viele kleine Vierecke immer über `glx.quadIndex()` und `glx.drawQuads(first, n)` zeichnen, nie als winzige Instanzen: beim Software-Rendern kostet das ein Vielfaches.
 - Ohne Fließkomma-Zeichenziele gilt höchstens Stufe 1.
@@ -157,6 +161,9 @@ Die Startstufe wird geschätzt, danach regelt `quality.js`: zuerst Auflösung, d
 - `match.rookie = 3` schaltet die Hinweise für Neulinge ein (sonst `null`), `match.onLearnt` meldet das erste Foul, `match.onBrutal(täter, opfer, härte)` ist der Anlass für die Zeitlupe.
 - `p.id` ist die Nummer im Spiel: 0..21 Spieler, 22 Schiedsrichter, 23..26 Fans, 27 und 28 Ordner. Ein ausgetauschter Schiedsrichter ist ein neues Objekt am selben Platz in `match.cast`; die Besetzung also nicht einmalig zwischenspeichern.
 - `tr.items[].on`: 0 weg, 1 fliegt, 2 liegt. `tr.card.color`: `0xffd21a` oder `0xe0121f`. `av.scars` ist eine Liste von Narbennummern.
+- Anstoß, Freistoß und Strafstoß: `match.taker()` ist der eigene Schütze, solange der Ball ruht. Pass, Flanke und Schuss vor dem Pfiff werden vorgemerkt (`queued.whistle`) und mit dem Pfiff ausgeführt, `context.own` gilt dann schon. Die KI spielt ruhende Bälle aus dem Stand (`restKick`), Strafstöße vom Punkt.
+- Tackling und Pass teilen sich `inp.pass`: Drücke, die nach einem Ballgewinn aus derselben Serie stammen, verfallen (`jab`).
+- `harm` dämpft, was Treffer der KI an Gesundheit kosten: mit der Halbzeitlänge und mit jedem fehlenden Mann. Treffer des Benutzers zählen immer voll.
 - Aller Zufall im Regelwerk kommt aus `core/math.js`; `seed(n)` macht ein Spiel wiederholbar.
 - Prüfen: `node test/regelwerk.mjs [spiele|eingaben|folgen|liga|tempo] [Verein 0..5]`, `node test/balance.mjs [von] [bis] [diff] [aggr] [Sekunden]`.
 
@@ -171,10 +178,14 @@ Die Startstufe wird geschätzt, danach regelt `quality.js`: zuerst Auflösung, d
 - `dt` darf nie negativ sein: ein negatives `dt` macht im Regelwerk aus Positionen `NaN`.
 
 ## Ablauf (Ergänzung)
-- Start: `core.bin` und `lo`-Texturen parallel, dann `new Renderer(..., { firstTier })` (gemerkte Stufe des Geräts als Obergrenze für 'auto', eine Woche gültig), Menü, erst danach die `hi`-Texturen (nur Stufe 2 und 3, nicht bei Datensparen oder langsamem Netz).
+- Start: `core.bin` und `lo`-Texturen parallel, dann `new Renderer(..., { firstTier })` (gemerkte Stufe des Geräts als Startwert für 'auto', einen Tag gültig), Menü, erst danach die `hi`-Texturen (nur Stufe 2 und 3, nicht bei Datensparen oder langsamem Netz).
 - Kann der Browser Programme nicht nebenher übersetzen (`glx.patient`), übersetzt `glx.pump()` je Bild eines: Das Menü steht sofort, die Szene baut sich dahinter auf.
 - `index.html` fordert alle Dateien des Starts vorab an. Kommt ein Modul dazu, dort eintragen; `test/spiel.mjs` meldet Lücken.
-- `camera`: `fit(w, h, touch)`, `follow(match, dt, real)`, `portrait`, `flight(k, match)`, `brutal`, `celebrate`, `replay`, `clearLens`, `cut()`, `project(p)` (−1 bis 1); `mode` 0 nah, 1 TV, 2 Verfolger; `tall` im Hochformat (Angriff nach oben).
+- `camera`: `fit(w, h, touch)`, `follow(match, dt, real)`, `portrait`, `flight(k, match)`, `brutal`, `celebrate`, `replay`, `clearLens`, `cut()`, `project(p)` (−1 bis 1); `mode` 0 nah, 1 TV, 2 Verfolger; `tall` im Hochformat (Angriff nach oben, flach geneigt, Ball bei 60 % der Bildhöhe, Maße in `TALL`).
+- Wechselt `camera.tall` während des Spiels, pausiert der Ablauf und nennt beim Fortsetzen die neue Angriffsrichtung. Hochformat und Querformat sind gleichwertig, nichts wird gesperrt.
+- Bei jedem Wechsel nach `state === 'kickoff'` beginnt die Kamera am Mittelpunkt.
+- Wer ein Ligaspiel durch Neuladen oder Schließen verlässt, hinterlässt bei `pagehide` den Stand in `blutgraetsche_laufend`; beim nächsten Start zählt er nur im Rückstand als Niederlage. Ein im Hintergrund abgeräumter Tab hinterlässt nichts.
+- `context.refNear` für die Schiri-Knöpfe filtert der Ablauf (`refMatters`): nur mit Anlass, nie beim Anstoß, mindestens 1,5 s.
 - `replay`: `reset(match)`, `record(dt)`, `start(ende)`, `tick(real, camera)`, `stop()`, `on`, `ball`. Feste Felder, rund 3,3 MB.
 - `hud.cine(text)` darf den Text wechseln, während es schon läuft. `note` steht am Spielende nach dem Ligatext.
 - `window.G` für Tests: `mode`, `ready`, `match`, `renderer`, `kickOff()`, `pause()`, `resume()`, `quit()`, `newMatch()`; mit `G.manual = true` rechnet `G.sim(n, dt)` ohne Bild und `G.step(dt, n)` mit einem Bild am Ende. Teilchen und Wunden laufen nur mit gezeichneten Bildern weiter.

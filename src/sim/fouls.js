@@ -53,12 +53,12 @@ export const fouls = {
     }
     p.do('slide'); p.vel.set(Math.sin(p.yaw) * speed, 0, Math.cos(p.yaw) * speed); p.stam = Math.max(0, p.stam - .15); this.sound.at(p.pos).slide();
   },
-  /** sauberes Tackling: ein schneller Fuß zum Ball, kein Blut. act.tk: 1 gelingt, -1 geht daneben */
-  tackle(p) {
+  /** sauberes Tackling: ein schneller Fuß zum Ball, kein Blut. act.tk: 1 gelingt, -1 geht daneben. auto: beim Stellen von selbst ausgelöst, das sitzt seltener als ein eigener Tritt */
+  tackle(p, auto = false) {
     const b = this.ball, o = b.owner, d = flat(b.pos, p.pos), user = this.isUser(p); if (d < 2.6) this.turnTo(p, b.pos.x, b.pos.z);
     const behind = o && ((p.pos.x - o.pos.x) * Math.sin(o.yaw) + (p.pos.z - o.pos.z) * Math.cos(o.yaw)) / (flat(p.pos, o.pos) || 1) < -.5;
-    const chance = (user ? .96 : .5 + .38 * this.skillOf(p.team)) - Math.max(0, (o ? o.skill : .8) - .7) * .5 - (behind ? .14 : 0);
-    p.do('pass', { tk: chance > rand() ? 1 : -1 }); p.cool = Math.max(p.cool, user ? .45 : .7);
+    const chance = (user ? auto ? .68 : .84 : .58 + .3 * this.skillOf(p.team)) - Math.max(0, (o ? o.skill : .8) - .7) * .5 - (behind ? .14 : 0);
+    p.do('pass', { tk: chance > rand() ? 1 : -1 }); p.cool = Math.max(p.cool, user ? auto ? .85 : .45 : .7);
     if (d < 2.6) this.lunge(p, clamp(d * 3, 2, 6), o, .5); this.sound.at(p.pos).whoosh();
   },
   /** Ausfallschritt in Blickrichtung, dazu der Anteil k vom Tempo des Gegners */
@@ -109,7 +109,7 @@ export const fouls = {
     const user = this.isUser(p); this.winBall(p, a, user ? 1.3 : .8); q.team.recv = null; q.cool = user ? 1.2 : .8; if (rand() < .35) this.stagger(q);
   },
   winBall(p, a, safe) {
-    const b = this.ball; a.done.tk = 1; b.owner = b.last = p; b.lastTeam = p.team; b.safe = this.clock + safe; b.shot = null; p.team.recv = null;
+    const b = this.ball; a.done.tk = 1; p.queued = null; if (this.isUser(p)) this.wonAt = this.clock; b.owner = b.last = p; b.lastTeam = p.team; b.safe = this.clock + safe; b.shot = null; p.team.recv = null;
     this.sound.at(b.pos).kick(.15);
   },
   /** Abstand schließen, damit Knochen auf Knochen trifft */
@@ -175,11 +175,11 @@ export const fouls = {
     const s = Math.sin(p.yaw), c = Math.cos(p.yaw), rel = hyp(p.vel.x - o.vel.x, p.vel.z - o.vel.z), sev = this.severity(p, o, type, rel, s, c), user = p === this.active || o === this.active;
     const lesson = this.rookie != null && this.isUser(p) && o.team !== p.team; if (lesson) this.rookie = null;
     p.team.stats.fouls++; p.fouls++; if (p.act) p.act.done.any = 1; o.team.heat = Math.min(4, o.team.heat + sev); this.spillBall(o);
-    if (this.brawl) p.bh++; o.health -= sev * 31 / o.tough * (this.brawl ? .55 : 1); o.bleed = Math.min(1, o.bleed + sev * .5);
+    const harm = this.harm(p, o); if (this.brawl) p.bh++; o.health -= sev * 31 / o.tough * (this.brawl ? .55 : 1) * harm; o.bleed = Math.min(1, o.bleed + sev * .5);
     if (type === 'slide') { side ||= rand() < .5 ? 'L' : 'R'; o.legs = Math.min(1, o.legs + sev * .3); } this.wound(p, o, type, sev, side, where, s, c);
     this.sound.at(o.pos).crunch(sev); this.sound.at(o.pos).scream(sev); this.sound.roar(clamp((sev - .45) * .5, 0, .35), .5 + sev * .6);
     this.cheer(sev * .8);
-    const ko = o.health <= 0 || sev > 1.15 && rand() < .22; this.shake = Math.max(this.shake, user ? sev * .5 : sev * .2);
+    const ko = o.health <= 0 || sev > 1.15 && rand() < .22 * harm; this.shake = Math.max(this.shake, user ? sev * .5 : sev * .2);
     this.knock(p, o, type, sev, rel, side, ko, s, c);
     if (ko && !o.koed) { o.koed = true; o.koSev = sev; p.team.stats.ko++; p.kos++; this.regroup(o.team); }
     this.sowGrudge(p, o); this.comment(p, o, type, user); if (lesson) this.onLearnt?.();
@@ -187,6 +187,14 @@ export const fouls = {
       this.slowCool = user ? 20 : 30; this.onBrutal?.(p, o, sev);
     }
     this.tr.onHit(p, o, type, sev, ko);
+  },
+  /**
+   * Wie sehr ein Treffer an die Gesundheit geht. Lange Spiele dürfen nicht an Verletzten enden, bevor der Fußball entscheidet:
+   * was die KI austeilt, verteilt sich auf die Halbzeitlänge und wird milder, je weniger Leute noch stehen. Der Benutzer trifft immer voll.
+   */
+  harm(p, o) {
+    if (this.isUser(p) || o.team.id > 1) return 1;
+    return clamp((150 / this.cfg.half) ** .9, .5, 1.3) * clamp((this.count(o.team) - 4) / 6.5, .25, 1) * (o.team.id || this.bot ? 1 : 1 - .25 * this.cfg.diff);
   },
   severity(p, o, type, rel, s, c) {
     const behind = o.vel.x * s + o.vel.z * c > 2 || Math.cos(o.yaw - p.yaw) > .5, sev = BASE[type] + rel / 22 + (behind ? .1 : 0) + rnd(-.1, .22);

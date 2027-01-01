@@ -34,7 +34,9 @@ vec2 mowLean(vec2 p, float f) {
   float a = sin(p.x * PI / 5.25), b = sin((p.y + 34.) * PI / 6.8), k = .05 + f * .6;
   return vec2(.34 * smoothstep(-k, k, b) - .17, 2. * smoothstep(-k, k, a) - 1.);
 }
-vec3 turfBase(float tone) { return mix(vec3(.037, .098, .019), vec3(.06, .118, .028), tone); }
+vec3 turfBase(float tone) { return mix(vec3(.036, .074, .021), vec3(.064, .1, .034), tone); }
+/** die Masten leuchten die Mitte heller aus als die Ränder, nachts deutlicher */
+float poolLight(vec2 p) { p /= vec2(56., 38.); return mix(1.08, mix(.7, .52, uWx.y), smoothstep(.1, 1.3, dot(p, p))); }
 const vec3 SOIL = vec3(.066, .05, .028);
 `;
 
@@ -95,9 +97,11 @@ vec2 ripple(vec2 p) {
   }
   return g;
 }
+/** nie null, Vorzeichen bleibt */
+float apart(float v) { return abs(v) < 1e-3 ? (v < 0. ? -1e-3 : 1e-3) : v; }
 /** Spiegelbild der LED-Banden: Strahl bis zur nächsten Bandenebene verfolgen, nach oben auslaufend */
 vec3 boardGlow(vec3 P, vec3 R, float rough) {
-  float tz = ((R.z < 0. ? -37.6 : 37.6) - P.z) / (abs(R.z) < 1e-3 ? 1e-3 : R.z), tx = ((R.x < 0. ? -56.6 : 56.6) - P.x) / (abs(R.x) < 1e-3 ? 1e-3 : R.x);
+  float tz = ((R.z < 0. ? -37.6 : 37.6) - P.z) / apart(R.z), tx = ((R.x < 0. ? -56.6 : 56.6) - P.x) / apart(R.x);
   float t = min(tz, tx); vec3 h = P + R * t; float spread = .2 + rough * t * .42;
   float fall = smoothstep(1. + spread, .6, h.y) / (1. + spread * .55);
   float m = tz < tx ? (R.z < 0. ? h.x + 56.6 : 245. - h.x) : (R.x > 0. ? 151. + h.z : 339. - h.z);
@@ -105,7 +109,7 @@ vec3 boardGlow(vec3 P, vec3 R, float rough) {
 }
 /** Flutlichtbänke im nassen Gras: senkrecht lang gezogene Lichtbahnen, jede unter ihrer Bank */
 vec3 lampStreaks(vec3 P, vec3 R, float rough) {
-  float tz = ((R.z < 0. ? -46.7 : 46.7) - P.z) / (abs(R.z) < 1e-3 ? 1e-3 : R.z), tx = ((R.x < 0. ? -65.7 : 65.7) - P.x) / (abs(R.x) < 1e-3 ? 1e-3 : R.x);
+  float tz = ((R.z < 0. ? -46.7 : 46.7) - P.z) / apart(R.z), tx = ((R.x < 0. ? -65.7 : 65.7) - P.x) / apart(R.x);
   bool z = tz < tx; float t = min(tz, tx); vec3 h = P + R * t;
   float a = z ? h.x / 14.514 : h.z / 15.9 + .5, d = abs(fract(a + .5) - .5) * 15., soft = .5 + rough * 6.;
   float tall = (h.y - 33.4) / (1.4 + rough * 46.);
@@ -118,6 +122,7 @@ vec3 crowdMirror(vec3 P, vec3 R) {
 }
 #endif
 
+#define PUD_DARK (TIER < 1 ? .2 : .5)
 void main() {
   vec2 w = vP.xz, muv = ${UV}; vec3 V = uEye.xyz - vP; float dist = length(V); V /= dist;
   vec2 foot = .5 * (abs(dFdx(w)) + abs(dFdy(w))) + .002; float px = max(foot.x, foot.y);
@@ -146,9 +151,9 @@ void main() {
     mud = sat((st.g * 1.1 + map.g * 1.15 * wet) * edge) * inside * mix(.55, 1., wet);
     // aus der Ferne laufen die Pfützen weich aus, nah stehen sie zwischen den Halmen
     float far = smoothstep(10., 45., dist);
-    pud = smoothstep(.3 - .2 * far, .85 + .35 * far, map.b * (1.3 - .35 * brk) + mud * .15) * inside * wet * (1. - .35 * far);
+    pud = smoothstep(.36, .95 + .25 * far, map.b * (1.3 - .35 * brk * (1. - far)) + mud * .12) * inside * wet * (1. - .3 * far);
     turf *= 1. - .3 * wet;
-    turf = mix(turf, vec3(.054, .045, .027) * (.55 + .5 * lum), smoothstep(.14, .6, mud) * .92) * (1. - .22 * pud);
+    turf = mix(turf, vec3(.058, .043, .022) * (.55 + .5 * lum), smoothstep(.14, .6, mud) * .92) * (1. - PUD_DARK * pud);   // unter Wasser ist alles dunkel, ohne Spiegelung (Stufe 0) nur wenig
   }
   if (st.r > .01) {
     // unregelmäßiger Rand: zwischen den Halmen sickert es zuerst ein
@@ -164,7 +169,7 @@ void main() {
 #if TIER >= 1
   vec2 n = texture(uGrassN, w * .42).xy * 2. - 1.;
   n *= (1. - smoothstep(8., 45., dist)) * .8 * inside * (1. - .6 * line);
-  if (pud > .01) n = mix(n, dist < 34. ? ripple(w) * .3 * (1. - smoothstep(14., 34., dist)) : vec2(0.), pud);
+  if (pud > .01) n = mix(n, dist < 34. ? ripple(w) * .16 * (1. - smoothstep(14., 34., dist)) : vec2(0.), pud);
   N = normalize(vec3(n.x, 1., -n.y));
 #endif
   vec3 c = shade(vP, N, V, turf, rough, mix(.01, .018, max(wet, blood)), 1.);
@@ -173,16 +178,15 @@ void main() {
   if (wet > .01) {
     vec3 R = reflect(-V, normalize(mix(N, vec3(0., 1., 0.), .55))); float fr = .05 + .95 * pow(1. - max(V.y, 0.), 4.);
     float gloss = mix(.1 * inside + .05, .85, pud) * (1. - .7 * mud * (1. - pud)) * wet;
-    float glitter = .35 + 1.3 * vnoise(vec2(w.x * 17., w.y * 6.)) * mix(1., lum, .7), r2 = mix(.42, .05, pud);
-    vec3 mirror = boardGlow(vP, R, r2) * .95 + crowdMirror(vP, R) + mix(uHorizon.rgb, uZenith.rgb, .5) * smoothstep(.55, .8, R.y);
-    c = c * (1. - fr * gloss * .5) + (mirror * mix(glitter, 1., pud) * fr + min(lampStreaks(vP, R, r2) * mix(glitter * .42, .5, pud) * (.3 + .7 * fr), vec3(.5))) * gloss
-      + vec3(.05, .062, .075) * pud * (.35 + fr);
+    float glitter = .35 + 1.3 * vnoise(vec2(w.x * 17., w.y * 6.)) * mix(1., lum, .7), r2 = mix(.42, .1, pud);
+    vec3 mirror = boardGlow(vP, R, r2) * .95 + crowdMirror(vP, R) + mix(uHorizon.rgb, uZenith.rgb, .5) * smoothstep(.55, .8, R.y) + uAmbUp.rgb * .5 * pud;   // Wasser fängt auch das Streulicht
+    c = c * (1. - fr * gloss * .5) + (mirror * mix(glitter, 1., pud) * fr + min(lampStreaks(vP, R, r2) * mix(glitter * .42, 1., pud) * (.3 + .7 * fr), vec3(mix(.5, .9, pud)))) * gloss;
   }
 #if TIER >= 2
   else { vec3 R = reflect(-V, vec3(0., 1., 0.)); float fr = pow(1. - max(V.y, 0.), 5.); c += boardGlow(vP, R, .5) * fr * .1; }
 #endif
 #endif
-  o = finish(fogged(c, vP), 1.);
+  c *= poolLight(w); o = finish(fogged(c, vP), 1.);
 }`;
 
 const BLADE_VS = TURF_GLSL + `
@@ -193,11 +197,11 @@ void main() {
   float S = uPatch.z, r = aBlade.w, turn = aBlade.z * 6.2832;
   vec2 off = mod(aBlade.xy * S - uPatch.xy, S) - S * .5, w = uPatch.xy + off;
   float t = float(gl_VertexID >> 1) * .5, sideK = gl_VertexID == 4 ? 0. : float(gl_VertexID & 1) * 2. - 1.;
-  float rim = length(off) / (S * .5), h = (.02 + .024 * r) * uLens.w * (1. - smoothstep(.7, 1., rim)) * uSize.y;
+  float rim = length(off) / (S * .5), h = (.02 + .024 * r) * uLens.w * uSize.y;
   vec2 muv = ${UV}; vec4 map = textureLod(uTurf, muv, 0.); vec2 st = textureLod(uGround, muv, 0.).rg;
   float inside = step(max(abs(w.x) - 55.6, abs(w.y) - 36.6), 0.);
   float worn = map.g, mud = sat((st.g * 1.1 + worn * 1.15 * uWx.x) * (.7 + .6 * fract(r * 31.)));
-  h *= (1. - worn * .9) * (1. - .8 * smoothstep(.2, .6, mud)) * inside;
+  h *= (1. - smoothstep(.5, 1., rim)) * (1. - worn * .9) * (1. - .8 * smoothstep(.2, .6, mud)) * inside;
   vec2 lean = mowLean(w, 0.);
   float gust = sin(uEye.w * 1.7 + w.x * .6 + w.y * .35) * .1 + sin(uEye.w * 4.3 + w.x * 2.1 + r * 6.) * .05;
   vec2 bend = vec2(sin(r * 40.), cos(r * 70.)) * .5 + lean * vec2(1., .42) + gust;
@@ -210,7 +214,7 @@ void main() {
   c = mix(c, vec3(.56, .6, .56), line * .92 * step(.12, fract(r * 91.)));
   c = mix(c * (1. - .3 * uWx.x), vec3(.054, .045, .027), smoothstep(.1, .5, mud) * .8);
   float blood = step(.22 + .3 * fract(r * 17.), st.r); c = mix(c, vec3(.075, .0022, .003), blood * .9);
-  vCol = c * (.4 + 1.05 * t) * (.8 + .4 * fract(r * 7.)); vGloss = max(blood, uWx.x * .6);
+  vCol = c * poolLight(w) * (.4 + 1.05 * t) * (.8 + .4 * fract(r * 7.)); vGloss = max(blood, uWx.x * .6);
   vBase = vec3(w.x, h * .5, w.y); vN = normalize(vec3(across.y * .35 * sideK + bend.x * .3, 1., -across.x * .35 * sideK + bend.y * .3));
   gl_Position = h < .003 ? vec4(2., 2., 2., 1.) : uViewProj * vec4(p, 1.);
 }`;
@@ -218,7 +222,7 @@ const BLADE_FS = `
 in vec3 vCol; flat in vec3 vBase; in vec3 vN; flat in float vGloss; out vec4 o;
 void main() {
   vec3 V = normalize(uEye.xyz - vBase);
-  o = finish(fogged(shade(vBase, normalize(vN), V, vCol, mix(.75, .38, vGloss), .02, 1.), vBase), 1.);
+  o = finish(fogged(shade(vBase, normalize(vN), V, vCol, mix(.9, .5, vGloss), .006, .8), vBase), 1.);
 }`;
 
 export class Pitch {
@@ -234,6 +238,11 @@ export class Pitch {
     const { glx } = this.ctx; glx.program('pitch', PITCH_VS, PITCH_FS, this.spec(tier));
     if (tier >= 2) glx.program('blades', BLADE_VS, BLADE_FS, this.spec(tier));
   }
+  warm(tier) {
+    const { glx } = this.ctx, list = [[glx.program('pitch', PITCH_VS, PITCH_FS, this.spec(tier)), STATE.double, this.corners, 0]];
+    if (tier >= 2) { if (!this.blades) this.makeBlades(90000); list.push([glx.program('blades', BLADE_VS, BLADE_FS, this.spec(tier)), STATE.double, this.blades, 0]); }
+    return list;
+  }
   setTier(tier) {
     const { glx } = this.ctx;
     this.prog = glx.program('pitch', PITCH_VS, PITCH_FS, this.spec(tier)); this.bladeProg = null;
@@ -247,7 +256,7 @@ export class Pitch {
     if (t?.grass && t.grass_n) {
       if (this.hasImage) { glx.freeTexture(this.grass); glx.freeTexture(this.normal); }
       this.grass = glx.image(t.grass, { srgb: true, wrap: true, aniso }); this.normal = glx.image(t.grass_n, { srgb: false, wrap: true, aniso });
-      this.hasImage = true;
+      this.hasImage = true; t.grass.close?.(); t.grass_n.close?.();
     } else if (!this.hasImage && !this.fake) this.splatProg = glx.program('grass-splat', SPLAT_VS, SPLAT_FS, {});
   }
 

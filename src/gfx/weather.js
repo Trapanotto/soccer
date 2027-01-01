@@ -141,6 +141,11 @@ export class Weather {
     };
   }
   prepare(tier) { this.load(tier); }
+  warm(tier) {
+    const P = this.load(tier), { vao, quads } = this, S = this.ctx.gl.UNSIGNED_SHORT, list = [[P.glare, STATE.add, vao, 0], [P.rain, STATE.add, quads, S],
+      [P.splash, STATE.add, quads, S], [P.party, STATE.double, quads, S], [P.smoke, STATE.premul, vao, 0]];
+    if (P.cone) list.push([P.cone, STATE.add, vao, 0]); return list;
+  }
   setTier(tier) { this.prog = this.load(tier); this.amount = AMOUNT[tier]; }
   strip(n) { const { glx } = this.ctx; glx.drawArraysInstanced(glx.gl.TRIANGLE_STRIP, 4, n); }
 

@@ -6,6 +6,7 @@ import * as league from './sim/league.js';
 import { Match, SQUAD } from './sim/match.js';
 import { Ball } from './sim/ball.js';
 import { Renderer } from './gfx/renderer.js';
+import { MOBILE } from './gfx/quality.js';
 import { Ui } from './ui/ui.js';
 import { Input } from './ui/input.js';
 import { Sound } from './audio/sound.js';
@@ -21,6 +22,11 @@ const KEYS = {                                           // Tastennamen in Hinwe
   touch: null, keys: { slide: 'Leertaste', elbow: 'F', pass: 'J', shoot: 'K', bribe: 'B', threat: 'R' },
   pad: { slide: 'X', elbow: 'RB', pass: 'A', shoot: 'B', bribe: 'linkem Stick (drücken)', threat: 'rechtem Stick (drücken)' },
 };
+const LESSONS = {                                        // im ersten Spiel: beim Anstoß und wenn der Gegner zum ersten Mal den Ball hat
+  keys: ['W A S D laufen, Shift sprinten, J passen, K halten: Schuss.', 'Ohne Ball: J Tackling, Leertaste Grätsche, Q Spieler wechseln.'],
+  pad: ['Stick laufen, RT sprinten, A passen, B halten: Schuss.', 'Ohne Ball: A Tackling, X Grätsche, LB Spieler wechseln.'],
+};
+const LAW_TIME = 7, LAW_HOLD = 1.5, REF_CLOSE = 3;      // so lange nach einem Foul ist der Schiri ansprechbar (s), so lange bleiben seine Knöpfe mindestens; so nah will man zu ihm (m)
 
 const names = SQUAD[0], ui = new Ui({ league, squad: names }), { hud, settings } = ui;
 const input = new Input(), sound = new Sound(), camera = new Camera(), replay = new Replay(), canvas = document.getElementById('c');
@@ -31,6 +37,10 @@ const G = window.G = {
   mode: 'load', ready: false, manual: false, ui, input, sound, camera, replay,
   slow: 0, slowT: 0, slowAngle: 0, attacker: null, victim: null,     // Zeitlupe
   pace: 1,                                               // Zeitmaß des Spiels
+  phase: '', side: false,                                // Spielphase des letzten Bilds; zuletzt genannte Angriffsrichtung (true: nach oben)
+  lesson: 0, lessonT: 0, ran: false, kicked: false,      // Tastenkunde: Schritt, Zeit, was schon benutzt wurde
+  fouls: 0, lawT: 0, refT: 0,                            // Anlass für die Schiri-Knöpfe
+  tier: -1, held: 0,                                     // Grafikstufe und wie lange sie schon hält, in Sekunden
   over: 0, tip: -1, tick: 0, foot: 0,                    // Zeit seit dem Schlusspfiff, bis zum nächsten Hinweis, Bildzähler, Schrittgeräusch
   perf: { sim: 0, anim: 0, draw: 0, frames: 0 },         // Rechenzeit in ms, aufsummiert (tools/messen.mjs)
   get match() { return match; }, get renderer() { return renderer; }, get league() { return isLeague; },
@@ -43,7 +53,8 @@ const heroLook = { pos: camera.pos, h: 1.5 };
 // ---------- Ablage ----------
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* privater Modus */ } };
-const RECORD = 'blutgraetsche_rec', LEARNT = 'blutgraetsche_foul', TIER = 'blutgraetsche_stufe';
+const forget = key => { try { localStorage.removeItem(key); } catch { /* privater Modus */ } };
+const RECORD = 'blutgraetsche_rec', LEARNT = 'blutgraetsche_foul', TIER = 'blutgraetsche_stufe', TAUGHT = 'blutgraetsche_tasten', OPEN = 'blutgraetsche_laufend';
 /** Bilanz über alle Spiele: Siege, Remis, Niederlagen, Serie, beste Serie */
 function record() {
   const r = { w: 0, d: 0, l: 0, s: 0, b: 0 };
@@ -56,14 +67,34 @@ function tally(result) {
 }
 const recordLine = () => { const r = record(); return `Bilanz: Siege ${r.w}, Remis ${r.d}, Niederlagen ${r.l}. Siegesserie ${r.s}, Rekord ${r.b}.`; };
 
+// ---------- verlassene Ligaspiele ----------
+/** Seite neu geladen oder geschlossen: Stand merken. Räumt das Handy den Tab im Hintergrund ab, kommt dieses Ereignis nicht, und das Spiel zählt nicht. */
+function park() {
+  if (!isLeague || !report().begun || G.mode !== 'play' && G.mode !== 'paused' && G.mode !== 'break') return;
+  const [a, b] = match.teams; write(OPEN, JSON.stringify({ stage: league.season.stage, result: match.result, score: `${a.score}:${b.score}`, report: match.report(league.roster(names)) }));
+}
+/** beim nächsten Besuch: Wer im Rückstand gegangen ist, hat verloren. Liefert die Zeile fürs Menü */
+function settle() {
+  const text = read(OPEN); if (!text) return ''; forget(OPEN);
+  try {
+    const { stage, result, score, report } = JSON.parse(text); if (stage !== league.season.stage) return '';
+    if (!(result < 0)) return 'Das letzte Ligaspiel wurde abgebrochen und zählt nicht.';
+    const book = league.book(-1, String(score), report, names); tally(-1); return `Beim Stand von ${score} davongelaufen. ${book.text}`;
+  } catch { return ''; }
+}
+
 // ---------- Start ----------
 /** 'auto' oder feste Stufe; ?gfx=0..3 geht vor */
 const wantedTier = () => /^[0-3]$/.test(query.get('gfx') || '') ? +query.get('gfx') : settings.gfx;
-/** eine Woche lang mit der Stufe beginnen, auf die das Gerät zuletzt heruntergeregelt wurde */
-function knownTier() { const [tier, day] = (read(TIER) || '').split('@').map(Number); return tier >= 0 && Date.now() / 864e5 - day < 7 ? tier : undefined; }
+/** einen Tag lang mit der bewährten Stufe beginnen; jeder dritte Start versucht es eine höher, falls nur ein schlechter Moment schuld war */
+function knownTier() {
+  const [tier, day, starts = 0] = (read(TIER) || '').split('@').map(Number); if (!(tier >= 0 && tier <= 3 && Date.now() / 864e5 - day < 1)) return undefined;
+  write(TIER, `${tier}@${day}@${starts + 1}`); return Math.min(MOBILE ? 2 : 3, tier + (starts % 3 === 2 ? 1 : 0));
+}
+/** nur merken, was sich eine Minute gehalten hat, und nie im Stromsparmodus mit 30 Bildern */
 function rememberTier() {
-  if (settings.gfx !== 'auto' || query.has('gfx') || !renderer || renderer.tier === knownTier()) return;
-  write(TIER, `${renderer.tier}@${(Date.now() / 864e5).toFixed(2)}`);
+  if (settings.gfx !== 'auto' || query.has('gfx') || !renderer || G.held < 60 || renderer.quality.goal === 30) return;
+  write(TIER, `${renderer.tier}@${(Date.now() / 864e5).toFixed(2)}@0`);
 }
 
 async function boot() {
@@ -73,9 +104,9 @@ async function boot() {
   try { renderer = new Renderer(canvas, core, textures, wantedTier(), { firstTier: knownTier() }); } catch (e) {
     ui.error('Dieses Spiel braucht WebGL 2. Bitte den Browser aktualisieren oder die Hardwarebeschleunigung einschalten.'); throw e;
   }
-  sound.volume(settings.vol); camera.mode = settings.cam; camera.calm = calm; newMatch(); fit(); listen(); G.ready = true;
+  sound.volume(settings.vol); camera.mode = settings.cam; camera.calm = calm; const note = DEMO ? '' : settle(); newMatch(); fit(); listen(); G.ready = true;
   ui.progress(1);
-  if (DEMO) kickOff(); else { G.mode = 'menu'; ui.show('start'); }
+  if (DEMO) kickOff(); else { G.mode = 'menu'; ui.show('start', { note }); }
   requestAnimationFrame(() => setTimeout(requestAnimationFrame, 40, loop)); refineLater(); // erst das Menü zeigen, dann rechnen
 }
 /** scharfe Texturen erst, wenn das Menü steht, und nur, wo sie sich lohnen */
@@ -95,9 +126,10 @@ function listen() {
   addEventListener('resize', () => { stale = true; });
   addEventListener('blur', () => { if (G.mode === 'play' && !G.manual) pause(); });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) { if (G.mode !== 'paused') sound.sleep(false); return; }
+    if (!document.hidden) { awake = false; if (G.mode !== 'paused') sound.sleep(false); return; }
     if (G.mode === 'play' && !G.manual) pause(); sound.sleep(true); rememberTier();
   });
+  addEventListener('pagehide', park); addEventListener('pageshow', e => { if (e.persisted) forget(OPEN); });
   canvas.addEventListener('webglcontextlost', () => {
     if (G.mode === 'play') pause();
     setTimeout(() => { if (renderer.lost) ui.error('Die Grafik wurde zurückgesetzt. Bitte die Seite neu laden.'); }, 6000);
@@ -106,6 +138,16 @@ function listen() {
 function fit() {
   stale = false; const w = canvas.clientWidth || innerWidth || 1280, h = canvas.clientHeight || innerHeight || 720;
   camera.fit(w, h, input.device === 'touch'); renderer.resize();
+  if (G.mode === 'play' && camera.tall !== G.side && !match.bot && !G.manual) pause(); // gedreht: der Angriff läuft jetzt anders herum, das braucht einen Moment
+}
+/** Bildschirm wach halten, solange gespielt wird: Einflug und Wiederholung laufen ohne Berührung */
+let awake = false, lock = null;
+async function stayAwake(on) {
+  awake = on;
+  try {
+    if (on && navigator.wakeLock && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen');
+    if (!awake && lock) { const old = lock; lock = null; await old.release(); }
+  } catch { /* Akku schwach oder nicht erlaubt */ }
 }
 
 // ---------- Einstellungen ----------
@@ -135,6 +177,7 @@ function newMatch() {
   match.bot = DEMO; match.onBrutal = brutal; if (!DEMO && !read(LEARNT)) teach();
   renderer.setMatch(match); hud.names(match); hud.score(match); replay.reset(match); view.match = match;
   G.dirty = false; G.used = false; G.slow = 0; G.pace = 1; G.over = 0; G.tip = -1; G.attacker = G.victim = null; camera.party = 0; camera.center();
+  G.phase = ''; G.lesson = DEMO || read(TAUGHT) ? 0 : 1; G.lessonT = 0; G.ran = G.kicked = false; G.fouls = G.lawT = G.refT = 0;
 }
 /** Hinweise für Neulinge, nach dem ersten Foul nie wieder */
 function teach() { match.rookie = 3; match.onLearnt = () => { write(LEARNT, '1'); G.tip = 2.6; }; }
@@ -147,13 +190,15 @@ function kickOff() {
   sound.start(); sound.sleep(false); if (G.used || G.dirty) newMatch();
   G.used = true; G.mode = 'play'; ui.show(null); camera.cut(); sound.roar(.5, 2);
   if (!calm) { match.stT = -INTRO; hud.big(match.teams[0].name, `gegen ${match.teams[1].name} · ${G.weather}`, INTRO - .5); }
-  hud.feed(`Du spielst SV Eisenbein in Weiß und greifst nach ${camera.tall ? 'oben' : 'rechts'} an.`);
+  G.side = camera.tall; hud.feed(`Du spielst SV Eisenbein in Weiß und greifst nach ${way()} an.`);
 }
+const way = () => camera.tall ? 'oben' : 'rechts';
 const report = () => ({ match, league: isLeague, begun: match.half > 1 || match.time > 0, litres: renderer.fx.litres });
 function pause() { G.mode = 'paused'; ui.show('pause', report()); sound.sleep(true); }
 function resume() {
-  if (G.mode === 'break') { match.secondHalf(); camera.cut(); }
+  if (stale) fit(); if (G.mode === 'break') match.secondHalf();
   G.mode = 'play'; ui.show(null); sound.start(); sound.sleep(false);
+  if (camera.tall !== G.side) { G.side = camera.tall; hud.feed(`Angriff jetzt nach ${way()}.`, 1); }
 }
 const decided = () => match.state === 'break' && (match.half === 2 || !!match.koWin);
 function halfTime() {
@@ -162,14 +207,14 @@ function halfTime() {
 }
 const bookMatch = result => { const [a, b] = match.teams; return league.book(result, `${a.score}:${b.score}`, match.report(league.roster(names)), names); };
 function finish() {
-  endCloseUp(); G.mode = 'end'; if (!DEMO) tally(match.result);
+  forget(OPEN); endCloseUp(); G.mode = 'end'; if (!DEMO) tally(match.result);
   const book = isLeague ? bookMatch(match.result) : null; ui.show('ende', { ...report(), book, note: DEMO ? '' : recordLine() }); sound.roar(.7, 3); rememberTier();
 }
 /** Ausstieg; ein begonnenes Ligaspiel zählt dann als Niederlage, ein entschiedenes nach seinem Stand */
 function quit() {
   sound.sleep(false); if (G.mode === 'paused' && decided()) { finish(); return; }
   if (G.mode !== 'end' && isLeague && report().begun) { tally(-1); bookMatch(-1); }
-  newMatch(); G.mode = 'menu'; ui.show('start');
+  forget(OPEN); newMatch(); G.mode = 'menu'; ui.show('start');
 }
 function endCloseUp() { G.slow = 0; camera.cut(); }
 
@@ -183,6 +228,15 @@ function commands(inp) {
   if (inp.pause) { if (G.mode === 'play') pause(); else if (G.mode === 'paused') resume(); }
   if (input.device !== G.device) { G.device = input.device; stale = true; }
   match.keys = KEYS[input.device];
+}
+/** Tastenkunde im ersten Spiel, je eine Zeile, weg nach der ersten Benutzung. Auf dem Bildschirm sind die Knöpfe beschriftet */
+function lesson(inp, real) {
+  const lines = LESSONS[input.device]; if (!G.lesson || !lines || match.state !== 'play' || G.slow > 0) return; G.lessonT += real;
+  if (G.lesson === 1) { G.lesson = 2; G.lessonT = 0; hud.feed(lines[0], 1, 8); return; }
+  if (G.lesson === 2) {
+    G.ran ||= inp.mag > .1; G.kicked ||= !!(inp.pass || inp.shootUp); if (G.ran && G.kicked && G.lessonT > 2) hud.drop(lines[0]);
+    if (G.lessonT > 4 && match.mine === false) { G.lesson = 3; hud.feed(lines[1], 1, 7); match.rookT = match.clock + 10; write(TAUGHT, '1'); }
+  } else if (inp.pass || inp.slide || inp.sw) { G.lesson = 0; hud.drop(lines[1]); }
 }
 const celebrating = () => match.state === 'goal' && match.stT > 1.1 && !!match.scorer && match.scorer.up;
 /** Einflug, Zeitlupe und Jubel lassen sich mit jeder Aktionstaste überspringen */
@@ -200,10 +254,10 @@ function skips(inp) {
 /** real: vergangene Zeit in Sekunden */
 function update(real) {
   const inp = input.read(camera.yaw); commands(inp); if (stale) fit();
-  listenIn(); G.tick++;
+  listenIn(); G.tick++; if (renderer.tier === G.tier) G.held += real; else { G.tier = renderer.tier; G.held = 0; } if (awake !== (G.mode === 'play')) stayAwake(!awake);
   if (replay.on && G.mode === 'play') { watchReplay(inp, real); return; }
   if (G.mode === 'play') {
-    skips(inp);
+    skips(inp); lesson(inp, real);
     if (match.state === 'goal' && match.stT > 3.1 && match.stT < 5 && G.slow <= 0 && replay.start(-match.conceded.dir)) { hud.hideWord(); watchReplay(inp, 0); return; }
   }
   const dt = G.mode === 'paused' ? 0 : real * tempo(real); if (dt > 0) advance(dt, inp);
@@ -265,6 +319,7 @@ function whistleCheck(real) {
 const hero = () => match.active || match.all[9];
 function film(dt, real) {
   const { cast } = match, playing = G.mode === 'play';
+  if (match.state !== G.phase) { G.phase = match.state; if (G.phase === 'kickoff') { camera.center(); camera.cut(); view.dof.amount = 0; } } // sonst hinge der Blick noch am Tor und das Bild wäre unscharf
   if (G.mode === 'menu') {
     const man = hero(); man.look = heroLook; man.lookT = .2; // er mustert, wer da auswählt
     camera.portrait(man, view.time); camera.clearLens(cast, true, man, null, true); return;
@@ -282,13 +337,22 @@ function describe(dt, real) {
   view.slow = damp(view.slow, G.slow > 0 ? 1 : 0, 8, real);
   if (!playing) return;
   const [a, b] = match.teams;
-  hud.cine(G.slow > 0 || flying ? '' : celebrating() ? `${a.short} ${a.score}:${b.score} ${b.short}` : null);
-  hud.tick(match); input.setContext(match.context(context));
+  const party = celebrating(); hud.cine(G.slow > 0 || flying ? '' : party ? `${a.short} ${a.score}:${b.score} ${b.short}` : null, G.slow > 0 || party);
+  hud.tick(match); match.context(context); context.refNear = refMatters(context.refNear, real); input.setContext(context);
+}
+/** Bestechen und Drohen erscheinen nur mit Anlass: nach einem Foul oder Pfiff, wenn er gekauft oder wütend ist, oder wenn man eigens zu ihm geht */
+function refMatters(near, real) {
+  const { tr, teams: [a, b], active: me } = match, n = a.stats.fouls + b.stats.fouls + tr.log.calls[0] + tr.log.calls[1];
+  if (n !== G.fouls) { G.fouls = n; G.lawT = LAW_TIME; } else G.lawT -= real;
+  if (match.state === 'kickoff') { G.lawT = G.refT = 0; return false; }
+  const visit = near && !context.own && me.pos.distanceTo(tr.ref.pos) < REF_CLOSE && me.pos.distanceTo(match.ball.pos) > REF_CLOSE * 2;
+  if (near && (G.lawT > 0 || visit || match.time > 3 && (tr.side === 1 || tr.angry === me))) G.refT = LAW_HOLD; else G.refT -= real;
+  return G.refT > 0 && tr.law;
 }
 function watchReplay(inp, real) {
   if (anyButton(inp)) { replay.stop(); swallow(inp); }
   if (!replay.on || !replay.tick(real, camera)) { match.stT = 99; camera.cut(); hud.cine(null); return; } // nächstes Bild: Anstoß
-  camera.clearLens(match.cast, true, null, null, false); hud.cine('Wiederholung');
+  camera.clearLens(match.cast, true, match.scorer, match.keeperOf(match.conceded), true, true); hud.cine('Wiederholung', true);
   view.dt = real * .6; view.time += real * .6; view.ball = replay.ball; view.markers = false; view.slow = 0; view.hurt = 0;
   view.dof.amount = .7; view.dof.focus = camera.pos.distanceTo(camera.at);
 }

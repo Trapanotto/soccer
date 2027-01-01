@@ -10,6 +10,7 @@ export function mulQ(r, ro, a, ao, b, bo) {
   r[ro + 2] = az * bw + aw * bz + ax * by - ay * bx;
   r[ro + 3] = aw * bw - ax * bx - ay * by - az * bz;
 }
+const move = new Float32Array(3);                        // Verschiebung für write(): als Feld, sonst wird jede Zahl einzeln angelegt
 const shift = new Float32Array(27), turnQ = new Float32Array(4), jawQ = new Float32Array(4);
 
 export class Pose {
@@ -59,9 +60,9 @@ export class Pose {
     out.x = pos.x + o[0] * x + o[1] * y + o[2] * z; out.y = pos.y + o[3] * x + o[4] * y + o[5] * z; out.z = pos.z + o[6] * x + o[7] * y + o[8] * z;
     return out;
   }
-  /** eine Hautmatrix aus Drehung d (Modellraum, gegenüber der Bindung) und Verschiebung t */
-  write(bone, d, tx, ty, tz, pos) {
-    const x = d[0], y = d[1], z = d[2], w = d[3], o = this.basis, s = this.skin;
+  /** eine Hautmatrix aus Drehung d (Modellraum, gegenüber der Bindung) und Verschiebung move */
+  write(bone, d, pos) {
+    const x = d[0], y = d[1], z = d[2], w = d[3], o = this.basis, s = this.skin, tx = move[0], ty = move[1], tz = move[2];
     const a = 1 - 2 * (y * y + z * z), b = 2 * (x * y - z * w), c = 2 * (x * z + y * w), e = 2 * (x * y + z * w), f = 1 - 2 * (x * x + z * z), g = 2 * (y * z - x * w), h = 2 * (x * z - y * w), i = 2 * (y * z + x * w), j = 1 - 2 * (x * x + y * y);
     let k = bone * 12;
     for (let r = 0; r < 9; r += 3, k += 4) {
@@ -76,23 +77,23 @@ export class Pose {
     for (let b = 0; b < BODY; b++) {
       const k = b * 3, px = P[k], py = P[k + 1], pz = P[k + 2]; mulQ(d, 0, mq, b * 4, rig.invQ, b * 4);
       const x = d[0], y = d[1], z = d[2], w = d[3], ux = 2 * (y * pz - z * py), uy = 2 * (z * px - x * pz), uz = 2 * (x * py - y * px);
-      const tx = mp[k] - (px + w * ux + y * uz - z * uy), ty = mp[k + 1] - (py + w * uy + z * ux - x * uz), tz = mp[k + 2] - (pz + w * uz + x * uy - y * ux);
-      this.write(b, d, tx, ty, tz, pos);
-      if (b === B.Head) { hx = tx; hy = ty; hz = tz; this.jaw(d, tx, ty, tz, face, pos); }
+      move[0] = mp[k] - (px + w * ux + y * uz - z * uy); move[1] = mp[k + 1] - (py + w * uy + z * ux - x * uz); move[2] = mp[k + 2] - (pz + w * uz + x * uy - y * ux);
+      this.write(b, d, pos);
+      if (b === B.Head) { hx = move[0]; hy = move[1]; hz = move[2]; this.jaw(d, face, pos); }
     }
     applyFace(face, shift); mulQ(d, 0, mq, B.Head * 4, rig.invQ, B.Head * 4);
     for (let i = 0; i < 9; i++) { // reine Verschiebungen im Kopf
       const vx = shift[i * 3], vy = shift[i * 3 + 1], vz = shift[i * 3 + 2], x = d[0], y = d[1], z = d[2], w = d[3], ux = 2 * (y * vz - z * vy), uy = 2 * (z * vx - x * vz), uz = 2 * (x * vy - y * vx);
-      this.write(FACE_FIRST + i, d, hx + vx + w * ux + y * uz - z * uy, hy + vy + w * uy + z * ux - x * uz, hz + vz + w * uz + x * uy - y * ux, pos);
+      move[0] = hx + vx + w * ux + y * uz - z * uy; move[1] = hy + vy + w * uy + z * ux - x * uz; move[2] = hz + vz + w * uz + x * uy - y * ux; this.write(FACE_FIRST + i, d, pos);
     }
     this.at[0] = pos.x; this.at[1] = pos.y; this.at[2] = pos.z;
   }
-  jaw(d, tx, ty, tz, face, pos) { // der Kiefer dreht sich um sein Gelenk: v -> Kopf(Gelenk + Drehung(v - Gelenk))
+  jaw(d, face, pos) { // der Kiefer dreht sich um sein Gelenk: v -> Kopf(Gelenk + Drehung(v - Gelenk))
     const a = jawAngle(face) / 2, P = rig.bindP, k = JAW * 3, py = P[k + 1], pz = P[k + 2], s = Math.sin(a), c = Math.cos(a);
     const vy = py - (py * (1 - 2 * s * s) - pz * 2 * s * c), vz = pz - (pz * (1 - 2 * s * s) + py * 2 * s * c);
     const x = d[0], y = d[1], z = d[2], w = d[3], ux = 2 * (y * vz - z * vy), uy = -2 * x * vz, uz = 2 * x * vy;
     jawQ[0] = x * c + w * s; jawQ[1] = y * c + z * s; jawQ[2] = z * c - y * s; jawQ[3] = w * c - x * s;
-    this.write(JAW, jawQ, tx + w * ux + y * uz - z * uy, ty + vy + w * uy + z * ux - x * uz, tz + vz + w * uz + x * uy - y * ux, pos);
+    move[0] += w * ux + y * uz - z * uy; move[1] += vy + w * uy + z * ux - x * uz; move[2] += vz + w * uz + x * uy - y * ux; this.write(JAW, jawQ, pos);
   }
   /** Figur ohne neue Pose weiterschieben (halbe Rate für ferne Spieler) */
   glide(pos) {

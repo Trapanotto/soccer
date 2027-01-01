@@ -224,8 +224,8 @@ function banners(m, p) {
   BLOCKS.forEach((b, i) => {
     if (b.corner) return;
     const far = b.axis === 'z' && b.sign < 0;
-    if (far && Math.abs(b.a + b.b) < 30) { if (Math.abs(b.a + b.b) < 1) return; hang(i, b.a < 0 ? .16 : .84, 0, .35, 4.2, 1, i % 4); return; }
-    hang(i, .27, 0, .3, 5.4, 1.15, i % 4); hang(i, .74, 0, .3, 5.4, 1.15, (i * 3 + 1) % 4);
+    if (far && Math.abs(b.a + b.b) < 30) { if (Math.abs(b.a + b.b) < 1) return; hang(i, b.a < 0 ? .16 : .84, 0, .5, 4.2, .85, i % 4); return; }
+    hang(i, .27, 0, .5, 5.4, 1, i % 4); hang(i, .74, 0, .5, 5.4, 1, (i * 3 + 1) % 4);
     if (i % 2) hang(i, .5, ARENA.low.d + ARENA.low.rows * ARENA.low.dd - .1, ARENA.low.h + ARENA.low.rows * ARENA.low.dh + .3, 9, 1.7, (i + 2) % 4);
   });
 }
@@ -277,15 +277,14 @@ export class Stadium {
   }
   programs(tier) {
     const { glx } = this.ctx;
-    glx.program('stadium', VS, FS, { tier, light: true, samplers: { uScreen: UNIT.OWN } });
-    if (tier) glx.program('stadium-shadow', SHADOW_VS, 'void main() {}', { tier: 1 });
+    return [glx.program('stadium', VS, FS, { tier, light: true, samplers: { uScreen: UNIT.OWN } }), tier ? glx.program('stadium-shadow', SHADOW_VS, 'void main() {}', { tier: 1 }) : null];
   }
   prepare(tier) { this.programs(tier); }
-  setTier(tier) {
-    const { glx } = this.ctx;
-    this.prog = glx.program('stadium', VS, FS, { tier, light: true, samplers: { uScreen: UNIT.OWN } });
-    this.shadowProg = tier ? glx.program('stadium-shadow', SHADOW_VS, 'void main() {}', { tier: 1 }) : null;
+  warm(tier) {
+    const [prog, shadow] = this.programs(tier), S = this.ctx.gl.UNSIGNED_INT, list = [[prog, STATE.double, this.vao, S], [prog, STATE.alpha, this.vao, S]];
+    if (shadow) list.push([shadow, STATE.shadow, this.vao, S, 'shadow']); return list;
   }
+  setTier(tier) { [this.prog, this.shadowProg] = this.programs(tier); }
   /** Anzeigetafel; zeichnet nur bei Änderung neu */
   showScore(a, b, clock, msg) {
     const key = `${a}:${b}|${clock}|${msg}`; if (key === this.key) return; this.key = key;

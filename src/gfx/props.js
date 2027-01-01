@@ -76,6 +76,10 @@ export class Props {
       { tier: 1 }) : null, glow: glx.program('props-glow', GLOW_VS, GLOW_FS, { tier, light: true }) };
   }
   prepare(tier) { this.load(tier); }
+  warm(tier) {
+    const P = this.load(tier), S = this.ctx.gl.UNSIGNED_SHORT, list = [[P.solid, STATE.double, this.vaos[0], S], [P.glow, STATE.add, this.none, 0]];
+    if (P.shadow) list.push([P.shadow, STATE.shadow, this.vaos[0], S, 'shadow']); return list;
+  }
   setTier(tier) { this.prog = this.load(tier); }
 
   update(frame) {

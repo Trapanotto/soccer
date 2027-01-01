@@ -9,12 +9,13 @@ import { B, BONES } from '../anim/rig.js';
 import { clamp } from '../core/math.js';
 import { STATE, UNIT, hexLinear } from './gl.js';
 import { FULLSCREEN_VS } from './shaders.js';
+import { MOBILE } from './quality.js';
 import { Wounds, GROUND_GLSL } from './fx.js';
 
 // ---------- 1. Aussehen in Zahlen ----------
 const MAX = 32, LOOK = BONES * 3, WIDTH = LOOK + 11;     // Figuren, Spalte des ersten Aussehen-Texels, Breite der Datentextur
 const TONES = [[1, 1, 1], [.9, .84, .78], [.7, .58, .5], [.57, .45, .38], [1.05, .98, .93]];
-const HAIR = { black: [70, 64, 62], blond: [246, 188, 112], red: [205, 92, 38], grey: [190, 188, 184] };
+const HAIR = { black: [70, 64, 62], blond: [226, 186, 130], red: [205, 92, 38], grey: [190, 188, 184] };
 const CURLS = { blond: [5, 3, 1.3], red: [3.4, 1.2, .5] };
 const BOOTS = ['#ff5a1f', '#c8f000', '#f4f4f2', '#17181b', '#00b7e8', '#ff2f7d', '#e01226', '#f2c314'];
 const FLAG = { whiteBoots: 1, civil: 2, captain: 4, tapeL: 8, tapeR: 16, tattooL: 32, tattooR: 64, bandL: 128, bandR: 256, long: 512, hoop: 1024 };
@@ -73,7 +74,7 @@ void main() {
   skinned(vP, vN); vUv = aUv;
 #ifdef BODY
   // der Hals gehört zum Kopfnetz: die Haut des Rumpfs darunter weicht nach innen, der Kragen bleibt
-  if (aPos.y > 14300. && abs(aPos.x) < 1400.) vP -= normalize(vN) * .006 * textureLod(uKits, vec3(aUv, look(int(aFig), 0).x), 1.).a;
+  if (aPos.y > 14300. && abs(aPos.x) < 1400.) vP -= normalize(vN) * .0025 * textureLod(uKits, vec3(aUv, look(int(aFig), 0).x), 1.).a;
 #endif
  vBind = vec4(aPos.xyz * .01, aNrm.z); vFig = int(aFig);
   gl_Position = uViewProj * vec4(vP, 1.);
@@ -91,7 +92,7 @@ void main() {}
 const SURFACE_GLSL = DATA_GLSL + `
 in vec3 vP, vN; in vec4 vBind; in vec2 vUv; flat in int vFig; out vec4 o;
 uniform mediump sampler2DArray uWounds;
-struct Surface { vec3 c; float rough, skin, cloth, hair, f0; vec3 N; };
+struct Surface { vec3 c; float rough, skin, cloth, hair, f0, sheen; vec3 N; };   // sheen: Anteil der Spiegelung (Haar: Strähnen)
 float hell(vec3 g) { return dot(g, vec3(.3, .59, .11)); }
 vec3 toGamma(vec3 c) { return pow(max(c, vec3(0.)), vec3(1. / 2.2)); }
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.)), vec3(2.2)); }
@@ -131,13 +132,13 @@ void bloody(inout Surface s, float layer) {
 
 vec3 lit(Surface s, vec3 Ng, vec3 V) {
   // nah am Boden kommt weniger Himmel an
-  float ao = .62 + .38 * smoothstep(-.05, .55, vP.y);
+  float ao = (.62 + .38 * smoothstep(-.05, .55, vP.y)) * (.55 + .45 * smoothstep(-.9, .5, s.N.y));   // und von unten keiner
 #if TIER == 0
   return shade(vP, s.N, V, s.c, s.rough, s.f0, ao);
 #else
   float sh = shadowAt(vP, Ng), nk = dot(s.N, uKeyDir.xyz), nv = clamp(dot(s.N, V), .02, 1.);
   // Haut: das Licht läuft rötlich über die Schattengrenze
-  vec3 wrap = vec3(.34, .11, .05) * s.skin, soft = mix(vec3(sh), vec3(sqrt(sh), sh, sh), s.skin * .5);
+  vec3 wrap = vec3(.24, .09, .05) * s.skin, soft = mix(vec3(sh), vec3(sqrt(sh), sh, sh), s.skin * .5);
   vec3 key = uKeyCol.rgb * max((nk + wrap) / (1. + wrap), 0.) * soft;
   vec3 amb = mix(uAmbDown.rgb, uAmbUp.rgb, s.N.y * .5 + .5) * ao;
   vec3 d = key + uFillCol.rgb * max(dot(s.N, uFillDir.xyz), 0.) + uRimCol.rgb * max(dot(s.N, uRimDir.xyz), 0.) + amb;
@@ -149,7 +150,7 @@ vec3 lit(Surface s, vec3 Ng, vec3 V) {
 #if TIER >= 2
   c += (uRimCol.rgb * ggx(s.N, uRimDir.xyz, V, s.rough) + uFillCol.rgb * ggx(s.N, uFillDir.xyz, V, s.rough)) * gloss;
 #endif
-  c += envLight(reflect(-V, s.N), s.rough) * envFresnel(vec3(s.f0), s.rough, nv) * ao * (1. - .45 * s.hair) * (1. - .55 * s.cloth);
+  c += envLight(reflect(-V, s.N), s.rough) * envFresnel(vec3(s.f0), s.rough, nv) * ao * (1. - .55 * s.cloth) * s.sheen;
   return c;
 #endif
 }
@@ -207,8 +208,8 @@ void main() {
   vec4 L = look(vFig, 0), tone = look(vFig, 1), boot = look(vFig, 2); int flags = int(L.w);
   vec2 Q = vec2(vUv.x, 1. - vUv.y) * 700.; vec3 V = uEye.xyz - vP; float dist = length(V); V /= dist;
   vec4 k = texture(uKits, vec3(vUv, L.x));
-  Surface s; s.skin = smoothstep(.2, .8, k.a); s.hair = 0.; s.cloth = 1. - s.skin; s.f0 = mix(.024, .032, s.skin);
-  s.c = k.rgb * mix(vec3(1.), tone.rgb, s.skin); s.rough = mix(.86, .56, s.skin);
+  Surface s; s.sheen = 1.; s.skin = smoothstep(.2, .8, k.a); s.hair = 0.; s.cloth = 1. - s.skin; s.f0 = mix(.024, .032, s.skin);
+  s.c = k.rgb * mix(vec3(1.), tone.rgb, s.skin); s.rough = mix(.86, .56, s.skin); s.c = mix(s.c, vec3(luma(s.c)), .24 * s.skin);   // die Tonkurve sättigt nach, Haut würde orange
   bool foot = Q.y > 578. && vBind.y < 20. && k.a < .5;
   if (foot) {
     float l = max(k.r, max(k.g, k.b)); l = pow(l, 1. / 2.2); s.cloth = 0.; s.rough = .46; s.f0 = .035;
@@ -223,9 +224,14 @@ void main() {
     s.skin = 0.; s.cloth = .8; s.rough = .9;
   }
   float wet = uWx.x; s.c *= 1. - wet * .26 * s.cloth; s.rough = mix(s.rough, .5, wet * s.cloth * .75);
-  vec3 Ng = normalize(vN); s.N = Ng;
+  vec3 Ng = normalize(vN);
 #if TIER >= 1
-  s.rough = mix(s.rough, mix(.56, .36, tone.w * (.35 + .65 * vnoise(vUv * 46.))), s.skin);
+  // durch den Kragen sieht man das dunkle Innere des Trikots
+  if (!gl_FrontFacing) { Ng = -Ng; s.c *= .3; s.sheen = 0.; }
+#endif
+  s.N = Ng;
+#if TIER >= 1
+  s.rough = mix(s.rough, mix(.62, .44, tone.w * (.35 + .65 * vnoise(vUv * 46.))), s.skin);
   if (dist < 45.) {
     mat3 T = tangents(Ng); vec3 n = texture(uBodyN, vec3(vUv, uKind)).xyz * 2. - 1.;
     s.N = normalize(T * vec3(n.xy * (1. - smoothstep(20., 45., dist)), n.z));
@@ -255,14 +261,15 @@ void main() {
   vec2 Q = vec2(vUv.x, 1. - vUv.y) * 700.; vec3 V = uEye.xyz - vP; float dist = length(V); V /= dist;
   vec3 raw = toGamma(texture(uHeads, vec3(vUv, uKind)).rgb), g = raw * tone.rgb; float h = hell(raw);
   bool extra = Q.y > 420. && Q.x < 250. && Q.y > 400. + Q.x * .75;     // Auge und Mundhöhle liegen unten links
-  Surface s; s.hair = extra ? 0. : clamp((.3 - h) / .12, 0., 1.); s.skin = 1. - s.hair; s.cloth = 0.; s.f0 = .034;
+  Surface s; s.sheen = 1.; s.hair = extra ? 0. : clamp((.3 - h) / .12, 0., 1.); s.skin = 1. - s.hair; s.cloth = 0.; s.f0 = .034;
   if (extra) g = raw;
   else {
     float lum = hell(g);
     if (tone.w > .5 && Q.y < 330. && !(Q.x > 285. && Q.x < 415. && Q.y > 178.)) {
       // Anteil Haar an diesem Punkt (dunkles Haar über heller Haut), nur dieser Anteil wird umgefärbt
-      float side = smoothstep(55., 90., abs(Q.x - 350.)), k = clamp((mix(.48, .6, side) - h) / .22, 0., 1.), dark = min(lum, .3);
-      if (tone.w < 1.5) g = mix(g, dye.rgb * lum * 1.1, k); else g = mix(g, g * .25 * (1. - k) + dye.rgb * min(1., .2 + dark * 2.3), k * .94);
+      // das Ohr ist innen dunkel und trotzdem kein Haar
+      float k = smoothstep(.47, .24, h) * smoothstep(.85, 1.15, length(vec2(abs(Q.x - 350.) - 177., Q.y - 250.) / vec2(30., 50.))), dark = min(lum, .3);
+      if (tone.w < 1.5) g = mix(g, dye.rgb * lum * 1.1, k); else g = mix(g, g * .25 * (1. - k) + dye.rgb * min(1., .1 + dark * 2.9), k * .92);
     }
     if (dye.w > .5) {
       float ux = (Q.x - 350.) / 128., au = abs(ux), full = dye.w - 1., uy = (Q.y - 262.) / 104.;
@@ -280,11 +287,13 @@ void main() {
       }
     }
   }
-  s.c = toLinear(g); s.rough = mix(.5, .8, s.hair); vec3 Ng = normalize(vN); s.N = Ng;
-  s.c *= 1. - uWx.x * .12 * s.hair; s.rough = mix(s.rough, .42, uWx.x * s.hair);
+  s.c = toLinear(g); s.c = mix(s.c, vec3(luma(s.c)), .24 * s.skin); s.rough = mix(.5, .8, s.hair); vec3 Ng = normalize(vN); s.N = Ng;
+  s.c *= 1. - uWx.x * .12 * s.hair; s.rough = mix(s.rough, .5, uWx.x * s.hair);
+  // Haar spiegelt nur in Strähnen, sonst wird es zum Lackhelm
+  s.f0 = mix(s.f0, .02, s.hair); s.sheen = mix(1., .1 + .6 * smoothstep(.05, .34, h), s.hair);
 #if TIER >= 1
-  float sweat = look(vFig, 1).w; s.rough = mix(s.rough, mix(.54, .34, sweat * (.35 + .65 * vnoise(vUv * 46.))), s.skin);
-  if (extra) { bool eye = Q.x > 140.; s.rough = eye ? .09 : .3; s.f0 = .045; s.skin *= .4; if (!eye) s.c *= .55; }
+  float sweat = look(vFig, 1).w; s.rough = mix(s.rough, mix(.64, .5, sweat * (.35 + .65 * vnoise(vUv * 46.))), s.skin);
+  if (extra) { bool eye = Q.x > 140.; s.rough = eye ? .16 : .3; s.f0 = .03; s.skin *= .4; s.c *= eye ? .42 : .3; s.sheen = eye ? 1. : .3; }
   else if (dist < 40.) {
     vec3 n = texture(uHeadN, vec3(vUv, uKind)).xyz * 2. - 1.; s.N = normalize(tangents(Ng) * vec3(n.xy * (1. - smoothstep(18., 40., dist)), n.z));
   }
@@ -304,8 +313,8 @@ void main() {
   if (a < .5) discard;
 #endif
   vec3 V = uEye.xyz - vP; float dist = length(V); V /= dist; vec3 Ng = normalize(vN); if (dot(Ng, V) < 0.) Ng = -Ng;
-  Surface s; s.c = min(t.rgb * (.06 / (.05 + hell(t.rgb))) * look(vFig, 10).rgb, vec3(.8)) * (1. - .12 * uWx.x);
-  s.rough = mix(.72, .42, uWx.x); s.skin = 0.; s.cloth = 0.; s.hair = 1.; s.f0 = .04; s.N = Ng;
+  Surface s; s.sheen = .15 + .5 * smoothstep(.02, .25, hell(t.rgb)); s.c = min(t.rgb * (.06 / (.05 + hell(t.rgb))) * look(vFig, 10).rgb, vec3(.8)) * (1. - .12 * uWx.x);
+  s.rough = mix(.72, .5, uWx.x); s.skin = 0.; s.cloth = 0.; s.hair = 1.; s.f0 = .025; s.N = Ng;
   o = finish(fogged(lit(s, Ng, V), vP), a);
 }`;
 
@@ -326,7 +335,7 @@ void main() {
   if (part < 4) {
     vec3 p = spot(f, part); float body = float(part > 1), k = clamp(1. - max(p.y - body * .12, 0.) / mix(.55, .75, body), 0., 1.);
     if (k <= 0.) return;
-    float r = mix(.17, .5, body) * (1.5 - .5 * k); vUv = c; vK = vec4(0., 1., k * k * mix(.62, .5, body), 1.);
+    float r = mix(.17, .5, body) * (1.5 - .5 * k) * (1. + .35 * body * smoothstep(.55, .25, p.y)); vUv = c; vK = vec4(0., 1., k * k * mix(.62, .5 + .22 * smoothstep(.55, .25, p.y), body), 1.);
     gl_Position = groundClip(vec3(p.x + c.x * r, .012, p.z + c.y * r)); return;
   }
   vec4 lamp = uLamp[part - 4]; if (lamp.z <= 0.) return;
@@ -430,39 +439,45 @@ function drawTattoo() {
   x.lineWidth = 6 * k; x.beginPath(); x.moveTo(0, 226); x.lineTo(256, 226); x.stroke(); return c;
 }
 
-const NEEDED = ['body0', 'body1', 'body0_m', 'body1_m', 'body0_n', 'body1_n', 'head0', 'head1', 'head2', 'head0_n', 'head1_n', 'head2_n', 'hair1'];
+/** Bilder in der Reihenfolge, in der sie hochgeladen werden */
+const ORDER = ['body0', 'body1', 'body0_m', 'body1_m', 'head0', 'head1', 'head2', 'head0_n', 'head1_n', 'head2_n', 'body0_n', 'body1_n', 'hair1'];
 const SPARE = 2;                                         // freie Trikotebenen für Leute, die erst im Spiel dazukommen
 
 /** Ein Satz Figurentexturen in einer Auflösung. step() erledigt jeweils eine kleine Arbeit und liefert false, wenn alles fertig ist. */
 class TextureSet {
-  constructor(ctx, images, kitSize) {
-    this.ctx = ctx; this.images = images; this.size = images.body0.width; this.kitSize = kitSize; this.done = false; this.at = 0;
-    const { glx, tier } = ctx, { gl } = glx, S = this.size, aniso = tier >= 2 ? 8 : tier ? 2 : 1; this.fbo = gl.createFramebuffer();
+  /** from: ein fertiger Satz, von dem alles außer den Trikots übernommen wird (die Bilder selbst sind dann schon freigegeben) */
+  constructor(ctx, images, kitSize, from = null) {
+    this.ctx = ctx; this.images = images; this.from = from; this.kitSize = kitSize; this.done = !!from; this.at = 0; this.kits = null; this.room = 0;
+    if (from) { for (const k of ['size', 'fbo', 'color', 'mask', 'heads', 'headN', 'bodyN', 'hair', 'field']) this[k] = from[k]; return; }
+    this.size = images.body0.width; const { glx, tier } = ctx, { gl } = glx, S = this.size, aniso = tier >= 2 ? 8 : tier ? 2 : 1; this.fbo = gl.createFramebuffer();
     const field = (srgb, layers, size = S) => {
       const t = gl.createTexture(); glx.editTexture(t, gl.TEXTURE_2D_ARRAY);
       gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(size) + 1, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, size, size, layers);
       glx.params(gl.TEXTURE_2D_ARRAY, { mips: true, wrap: false, aniso }); return t;
     };
     this.color = []; this.mask = []; this.heads = field(true, 3); this.headN = field(false, 3); this.bodyN = field(false, 2); this.hair = null;
-    this.kits = null; this.room = 0; this.field = field;
+    this.field = field;
   }
   /** Platz für n Trikots schaffen; was schon gezeichnet war, ist danach weg */
   open(n) { if (n <= this.room) return; if (this.kits) this.ctx.glx.freeTexture(this.kits); this.room = n;
     this.kits = this.field(true, n, this.kitSize); }
+  resize(kitSize) { this.kitSize = kitSize; if (this.kits) this.ctx.glx.freeTexture(this.kits); this.kits = null; this.room = 0; }
   put(field, layer, img, last) {
     const { glx } = this.ctx, { gl } = glx, T = gl.TEXTURE_2D_ARRAY; glx.editTexture(field, T);
     gl.texSubImage3D(T, 0, 0, 0, layer, this.size, this.size, 1, gl.RGBA, gl.UNSIGNED_BYTE, img); if (last) gl.generateMipmap(T);
   }
   step() {
     const i = this.at++, { glx } = this.ctx, { gl } = glx, I = this.images;
-    if (i < 2) this.color[i] = glx.image(I['body' + i], { srgb: true, mips: false });
+    const name = ORDER[i], img = I[name];
+    if (i < 2) this.color[i] = glx.image(img, { srgb: true, mips: false });
     else if (i < 4) {
       const t = this.mask[i - 2] = gl.createTexture(); glx.editTexture(t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, I[`body${i - 2}_m`]); glx.params(gl.TEXTURE_2D, { filter: false });
-    } else if (i < 7) this.put(this.heads, i - 4, I['head' + (i - 4)], i === 6);
-    else if (i < 10) this.put(this.headN, i - 7, I[`head${i - 7}_n`], i === 9);
-    else if (i < 12) this.put(this.bodyN, i - 10, I[`body${i - 10}_n`], i === 11);
-    else this.hair = glx.image(I.hair1, { srgb: true, aniso: 2 });
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img); glx.params(gl.TEXTURE_2D, { filter: false });
+    } else if (i < 7) this.put(this.heads, i - 4, img, i === 6);
+    else if (i < 10) this.put(this.headN, i - 7, img, i === 9);
+    else if (i < 12) this.put(this.bodyN, i - 10, img, i === 11);
+    else this.hair = glx.image(img, { srgb: true, aniso: 2 });
+    img.close?.();                                       // sonst bleiben 40 bis 80 MB entpackte Bilder liegen
     this.done = i >= 12; return !this.done;
   }
   /** Trikot in Ebene layer zeichnen; danach mips() rufen */
@@ -480,8 +495,10 @@ class TextureSet {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   mips() { const { glx } = this.ctx, { gl } = glx; glx.editTexture(this.kits, gl.TEXTURE_2D_ARRAY); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); }
-  free() {
-    const { glx } = this.ctx; for (const t of [...this.color, ...this.mask, this.heads, this.headN, this.bodyN, this.kits, this.hair]) if (t) glx.freeTexture(t);
+  /** onlyKits: der Nachfolger benutzt den Rest weiter */
+  free(onlyKits = !!this.from) {
+    const { glx } = this.ctx; if (this.kits) glx.freeTexture(this.kits); if (onlyKits) return;
+    for (const t of [...this.color, ...this.mask, this.heads, this.headN, this.bodyN, this.hair]) if (t) glx.freeTexture(t);
     glx.gl.deleteFramebuffer(this.fbo);
   }
 }
@@ -545,18 +562,28 @@ export class Actors {
     };
   }
   prepare(tier) { this.load(tier); }
+  warm(tier) {
+    const P = this.load(tier), S = this.ctx.gl.UNSIGNED_SHORT, { vao } = this.meshes[0];
+    const list = [[P.head, STATE.opaque, vao, S], [P.body, STATE.opaque, vao, S], [P.hair, STATE.cutout, vao, S], [P.blob, STATE.premul, this.empty, S]];
+    if (P.shadow) list.push([P.shadow, STATE.shadow, vao, S, 'shadow'], [P.shadowHair, STATE.shadow, vao, S, 'shadow']); return list;
+  }
   setTier(tier) {
     this.tier = tier; this.prog = this.load(tier); const scale = tier >= 2 ? 2 : 1;
     if (scale !== this.textScale) { this.textScale = scale; this.sheet = makeCanvas(CELL.w * CELL.cols * scale, CELL.h * CELL.rows * scale);
       this.redraw = true; }
     if (this.images && this.now && this.now.kitSize !== this.kitSize()) this.renew();
   }
-  kitSize() { const s = this.images.body0.width; return this.ctx.tier ? s : Math.min(256, s); }
+  /** auf Handys genügen 512: dort ist kaum eine Figur höher als 400 Bildpunkte, und 1024 kosten 78 MB */
+  kitSize() { return Math.min(this.width, this.ctx.tier ? MOBILE ? 512 : 1024 : 256); }
   setTextures(textures) {
-    if (!textures || NEEDED.some(n => !textures[n]) || this.images && textures.body0 === this.images.body0) return;
-    this.images = textures; this.renew();
+    if (!textures || ORDER.some(n => !textures[n]) || this.images && textures.body0 === this.images.body0) return;
+    this.images = textures; this.width = textures.body0.width; this.next?.free(); this.next = new TextureSet(this.ctx, textures, this.kitSize()); this.nextKits = null;
   }
-  renew() { this.next?.free(); this.next = new TextureSet(this.ctx, this.images, this.kitSize()); this.nextKits = null; }
+  /** Trikots neu zeichnen: andere Größe oder zu wenig Platz */
+  renew() {
+    this.nextKits = null; if (this.next && !this.next.from) { this.next.resize(this.kitSize()); return; }
+    this.next?.free(); this.next = this.now ? new TextureSet(this.ctx, null, this.kitSize(), this.now) : null;
+  }
 
   // ---- Einkleiden ----
   setMatch(match) {
@@ -636,7 +663,7 @@ export class Actors {
     let n = now ? 1 : MAX;
     while (n-- && this.nextKits.length) this.paint(next, this.nextKits.pop());
     if (this.nextKits.length) return;
-    next.mips(); now?.free(); this.now = next; this.next = this.nextKits = null; this.fresh.length = 0;
+    next.mips(); now?.free(next.from === now); next.from = null; this.now = next; this.next = this.nextKits = null; this.fresh.length = 0;
   }
   paint(set, { layer, kit, body }) {
     const { glx } = this.ctx, { gl } = glx; drawPrint(this.print.getContext('2d'), kit);
@@ -690,7 +717,7 @@ export class Actors {
   drawOpaque() {
     if (!this.shown) return; const { glx } = this.ctx, P = this.prog; this.bindAll(); glx.apply(STATE.opaque);
     if (P.head.use()) for (let l = 0; l < CAST; l++) for (let k = 2; k < 5; k++) this.drawGroup(l, k, P.head);
-    if (P.body.use()) for (let l = 0; l < CAST; l++) for (let k = 0; k < 2; k++) this.drawGroup(l, k, P.body);
+    if (P.body.use()) for (let l = 0; l < CAST; l++) { glx.apply(l === FULL && this.tier ? STATE.double : STATE.opaque); for (let k = 0; k < 2; k++) this.drawGroup(l, k, P.body); }
     if (this.counts[5] + this.counts[KINDS + 5] + this.counts[2 * KINDS + 5] && P.hair.use()) { glx.apply(STATE.cutout);
       for (let l = 0; l < CAST; l++) this.drawGroup(l, 5, P.hair); }
   }

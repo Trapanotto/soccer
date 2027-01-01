@@ -6,6 +6,7 @@ import { RADIUS, rolled, bounciness } from './ball.js';
 const TRACK = 46, TRACK_STEP = .1, SUB = .02;          // 4,6 s voraus in Zehntelsekunden
 const MIDDLE = -.4;                                    // Grundordnung: davor Mittelfeld und Sturm, dahinter Abwehr
 const BOX = [[45.5, 3.5], [41.5, -1], [44.5, -6.5], [34, 4]]; // kurzer Pfosten, Elfmeterpunkt, langer Pfosten, Strafraumkante
+const BEATEN = 4;                                      // Meter: so viel weiter weg gilt, wer hinter dem Ball herläuft
 const REST = 1e9, spot = new V3(), run = new V3();
 
 export const ai = {
@@ -52,7 +53,7 @@ export const ai = {
 
   // ---------- Plan je Mannschaft ----------
   plan(dt) {
-    const { diff } = this.cfg, b = this.ball, base = this.bot ? 1 : .84 + .2 * diff + Math.max(0, diff - .5) * .1, men0 = this.count(this.teams[0]), men1 = this.count(this.teams[1]);
+    const { diff } = this.cfg, b = this.ball, base = this.bot ? 1 : .88 + .16 * diff + Math.max(0, diff - .5) * .1, men0 = this.count(this.teams[0]), men1 = this.count(this.teams[1]);
     this.track();
     for (const t of this.teams) {
       const missing = t.id ? men0 - men1 : men1 - men0, extra = 1 + clamp((missing - 1) * .025, 0, .08); // die kleinere Elf rennt um ihr Leben
@@ -62,12 +63,12 @@ export const ai = {
       this.boxRuns(t); this.pickHunters(t); this.checkReceiver(t);
     }
   },
-  /** die zwei Nächsten gehen zum Ball */
+  /** die zwei Nächsten gehen zum Ball; wer schon überlaufen ist, hat das Nachsehen, und der Nächste vor dem Tor rückt heraus */
   pickHunters(t) {
     const b = this.ball, list = t.hunters; list.length = 0; if (b.owner && (b.owner.team === t || b.owner.gk && b.held)) return;
     let first = REST, second = REST;
     for (const p of t.players) {
-      if (p.gk || !risen(p) || this.isUser(p)) continue; const s = b.owner ? flat(b.pos, p.pos) + p.legs * 4 : this.eta(p) * 7 + p.legs * 2;
+      if (p.gk || !risen(p) || this.isUser(p)) continue; const s = b.owner ? flat(b.pos, p.pos) + p.legs * 4 + ((p.pos.x - b.pos.x) * t.dir > .8 ? BEATEN : 0) : this.eta(p) * 7 + p.legs * 2;
       if (s < first) { second = first; first = s; list[1] = list[0]; list[0] = p; } else if (s < second) { second = s; list[1] = p; }
     }
     if (second === REST) list.length = first === REST ? 0 : 1;
@@ -159,7 +160,7 @@ export const ai = {
   defend(p, dt) {
     const b = this.ball, o = b.owner, t = p.team, first = t.hunters[0] === p; if (!o || o.team === t || !first && t.hunters[1] !== p) return false;
     const D = this.skillOf(t);
-    if (!first && Math.abs(b.pos.x + t.dir * 52) >= (t.id && !this.bot ? lerp(30, 78, D) : 34)) return false; // je besser die Elf, desto weiter vorn jagen zwei den Ball
+    if (!first && Math.abs(b.pos.x + t.dir * 52) >= (t.id && !this.bot ? lerp(44, 78, D) : 34)) return false; // je besser die Elf, desto weiter vorn jagen zwei den Ball
     const a = this.active, help = !t.id && !this.bot && a && a.up && a !== p && flat(a.pos, b.pos) < 6; // du bist schon dran: er sichert hinter dir ab
     const d = flat(o.pos, p.pos), T = clamp(d / 9, 0, .7), ax = -t.dir * F.hx - o.pos.x, az = -o.pos.z, off = (help ? 4.6 : first ? Math.min(1.1, d * .25) : 2.2) / (hyp(ax, az) || 1);
     this.go(p, o.pos.x + o.vel.x * T + ax * off, o.pos.z + o.vel.z * T + az * off, d > 2.2, .93 + .07 * D);
@@ -171,7 +172,7 @@ export const ai = {
     const t = p.team, fearless = this.tr.on && this.tr.ref.koed || this.tr.side === t.id ? 1.3 : 1, rough = (t.id && !this.bot ? .6 + this.cfg.diff : 1) * (1 + .22 * t.heat) * fearless;
     const ag = this.cfg.aggr * p.anger * rough, last = Math.abs(o.pos.x + t.dir * F.hx) < 24 ? 1.5 : 1, calm = this.clock < t.calm; let foul = true;
     if (!calm && d < 3.6 && d > 1.3 && rand() < dt * 1.3 * ag * last) { this.slide(p); p.cool = rnd(2.5, 5); }
-    else if (d < 1.7 && !this.ball.held && rand() < dt * (1.2 + 1.6 * D)) { this.tackle(p); p.cool = rnd(.9, 1.6); foul = false; }
+    else if (d < 1.7 && !this.ball.held && rand() < dt * (1.7 + 1.1 * D)) { this.tackle(p); p.cool = rnd(.9, 1.6); foul = false; }
     else if (!calm && d < 1.5 && rand() < dt * .7 * ag) { this.strike(p); p.cool = rnd(4, 8); }
     else if (!calm && d < 4.6 && d > 3 && rand() < dt * .3 * ag) { this.fly(p); p.cool = 6; } else foul = false;
     if (foul) t.calm = this.clock + rnd(3, 7) * .6 / Math.max(.2, this.cfg.aggr * rough); // nicht Foul an Foul, Angriffe brauchen Luft
@@ -201,6 +202,7 @@ export const ai = {
   // ---------- mit Ball ----------
   onBall(p, dt) {
     const t = p.team, D = this.skillOf(t), dx = t.dir * F.hx - p.pos.x, d = hyp(dx, p.pos.z), foe = this.near(p, this.opp(t), 14), room = this.nearD;
+    if (p === this.kicker && this.guard > 0) { this.restKick(p, dx, d, D); return; }
     this.runWithBall(p, dt, dx, d, foe, room, D);
     this.carry = this.carrier === p ? this.carry + dt : 0; this.carrier = p;
     if (p.think > 0) return; p.think = rnd(.14, .34) + (1 - D) * .2; if (this.stT < .3) return;
@@ -210,6 +212,15 @@ export const ai = {
     }
     if (D > .25 && room > 1.2 && rand() < .25 + .5 * D && this.throughBall(p)) return;
     this.tryPass(p, dx, d, room, D);
+  },
+  /** Anstoß und Freistoß: der Ball liegt, also wird geschossen, geflankt oder gepasst und nicht losgedribbelt */
+  restKick(p, dx, d, D) {
+    const t = p.team; p.want.set(0, 0, 0); p.face = Math.atan2(dx, -p.pos.z); if (this.stT < .3 || p.think > 0) return; p.think = .25;
+    if (d < 28 && Math.abs(p.pos.z) < Math.abs(dx) * 1.1 && rand() < smooth(32, 19, d)) {
+      this.shoot(p, clamp(rnd(.4, .68) + d * .006, .25, .86), (rand() < .5 ? -1 : 1) * rnd(1.6, 3.2)); return;
+    }
+    const c = this.crossTo(p); if (c && c.s > .3) { this.pass(p, c.to, true, c.mate, true); return; }
+    const m = this.bestPass(p, null, 0, 1.2) || (this.stT > 1 ? this.bestPass(p) : null); if (m) this.pass(p, m.to, m.ln < 1 && m.d > 13, m.mate);
   },
   /** Richtung Tor, im Bogen um die Verteidiger */
   runWithBall(p, dt, dx, d, foe, room, D) {
@@ -299,7 +310,7 @@ export const ai = {
     if (Math.abs(z) >= F.goalW + .8 || y >= 3) return false;
     const dz = z - p.pos.z; p.want.set(0, 0, p.react < 0 ? clamp(dz * 5, -4.9, 4.9) : 0);
     if (p.react < 0 && Math.abs(dz) > .55 && T < (y < .7 ? .62 : .45) && p.free) {
-      const left = dz * -Math.sin(p.yaw) > 0, speed = clamp((Math.abs(dz) - 1.05) / Math.max(.12, T), .6, (2.35 + 1.75 * D) * p.form);
+      const left = dz * -Math.sin(p.yaw) > 0, speed = clamp((Math.abs(dz) - 1.05) / Math.max(.12, T), .6, (2.75 + .95 * D) * p.form);
       p.do(left ? 'diveL' : 'diveR', { rate: clamp((y < .7 ? .6 : .36) / Math.max(T, .16), .8, 1.9) }); p.vel.set(0, 0, Math.sign(dz) * speed);
     }
     return true;

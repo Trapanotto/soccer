@@ -69,7 +69,7 @@ void main() {
   float flash = step(.9992 - .0022 * mix(uMood.x, uMood.y, vInfo.y), hash11(floor(uEye.w * 9. + s * 9.) + s * 4177.));
   vec2 q = (vec2(fract(vUv.x), y) - vec2(.55, .62)) * vec2(5., 18.); c += flash * exp(-dot(q, q)) * 5.;
 #endif
-  o = finish(fogged(c, vP), a);
+  c = mix(vec3(luma(c)), c, .78); o = finish(fogged(c, vP), a);
 }`;
 
 const FIG_VS = PEOPLE_GLSL + POSE_GLSL + SHADE_GLSL + `
@@ -113,7 +113,7 @@ void main() {
     float eye = step(length(vec2(ax - .032, (b.y - 1.655) * 1.4)), .014), mouth = step(max(ax * .4, abs(b.y - 1.585)), .009);
     float brow = step(max(abs(ax - .034) * .45, abs(b.y - 1.683)), .0075); c *= 1. - .75 * max(eye, max(mouth * .7, brow * .8));
   }
-  o = finish(fogged(c, vP), 1.);
+  c = mix(vec3(luma(c)), c, .78); o = finish(fogged(c, vP), 1.);          // blasser als die Spieler, damit die sich abheben
 }`;
 
 const CLOTH_VS = `
@@ -153,7 +153,7 @@ void main() {
   o = finish(fogged(c * light, vP), 1.);
 }`;
 
-const LIGHT = { CROWD_LIGHT: '(uWx.z * 1.55)' };
+const LIGHT = { CROWD_LIGHT: '(uWx.z * 1.15)' };
 
 export class Crowd {
   constructor(ctx) {
@@ -175,7 +175,7 @@ export class Crowd {
     for (const ring of [ARENA.low, ARENA.up]) for (let from = 0; from < ring.rows; from += BAND) for (const b of BLOCKS) for (let part = 0; part < (b.corner ? 2 : 1); part++) {
       const start = n, to = Math.min(ring.rows, from + BAND);
       for (let r = from; r < to; r++) {
-        const d = ring.d + r * ring.dd + .45, y = ring.h + r * ring.dh - .02, len = blockLength(b, d), room = len - 2 * ARENA.aisle, g = Math.max(1, Math.round(room / (4 * SEAT))), w = room / g;
+        const d = ring.d + r * ring.dd + (r ? .45 : .75), y = ring.h + r * ring.dh - .02, len = blockLength(b, d), room = len - 2 * ARENA.aisle, g = Math.max(1, Math.round(room / (4 * SEAT))), w = room / g;
         for (let i = 0; i < g; i++) {
           if (b.corner && (i < g / 2) === !!part) continue;       // Ecken in zwei Hälften
           blockPoint(b, (ARENA.aisle + (i + .5) * w) / len, d, p); const [x, z, nx, nz] = p;
@@ -283,6 +283,11 @@ export class Crowd {
     return [glx.program('crowd-groups', GROUP_VS, GROUP_FS, spec), glx.program('crowd-figures', FIG_VS, FIG_FS, spec), glx.program('cloth', CLOTH_VS, CLOTH_FS, spec)];
   }
   prepare(tier) { this.load(tier); }
+  warm(tier) {
+    const [group, fig, cloth] = this.load(tier), S = this.ctx.gl.UNSIGNED_SHORT; if (tier >= 2 && !this.figVao) this.makeSingles();
+    const list = [[group, STATE.cutout, this.groupVao, S], [fig, STATE.double, this.crewVao, S], [cloth, STATE.double, this.flagVao, S]];
+    if (tier >= 2) list.push([fig, STATE.double, this.figVao, S]); return list;
+  }
   setTier(tier) {
     [this.groupProg, this.figProg, this.clothProg] = this.load(tier);
     this.near = this.reach = tier >= 3 ? 88 : tier === 2 ? 34 : 0;
@@ -291,12 +296,12 @@ export class Crowd {
 
   /** zeichnet alle sichtbaren Abschnitte einer Darstellung, benachbarte in einem Aufruf */
   sweepSectors(view, figures) {
-    let from = -1, to = -1; const S = this.sectors, P = view.planes, e = view.eye;
+    let from = -1, to = -1; const S = this.sectors, P = view.planes, { x, y, z } = view.eye;
     for (let i = 0; i <= S.length; i++) {
       let on = false;
       if (i < S.length) {
-        const s = S[i], d = Math.hypot(s.x - e.x, s.y - e.y, s.z - e.z) - s.r * .5;
-        on = d < this.reach === figures;
+        const s = S[i], dx = s.x - x, dy = s.y - y, dz = s.z - z, r = this.reach + s.r * .5;   // Quadrate statt Math.hypot: das legt jedes Mal Müll an
+        on = dx * dx + dy * dy + dz * dz < r * r === figures;
         for (let k = 0; on && k < 20; k += 4) if (P[k] * s.x + P[k + 1] * s.y + P[k + 2] * s.z + P[k + 3] < -s.r) on = false;
       }
       if (on) { if (from < 0) from = S[i].start; to = S[i].start + S[i].count; } else if (from >= 0) { this.drawRange(from, to - from, figures); from = -1; }

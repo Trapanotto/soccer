@@ -2,6 +2,7 @@
 //
 // Zusatzmodule (Actors, Fx, BallView, Props, Markers): constructor(ctx, core, textures) und, alle freiwillig,
 //   prepare(tier)       Programme der Stufe vorab anfordern (glx.program), damit der Stufenwechsel nicht ruckelt
+//   warm(tier)          Liste [Programm, STATE, VAO, Indexart oder 0, Ziel = 'scene' | 'shadow' | 'half' | 'soft' | 'canvas'] aller Zeichenarten
 //   setTier(tier)       auf die Stufe umschalten; wird auch direkt nach dem Bauen gerufen
 //   setMatch(match), setTextures(textures)
 //   update(frame)       vor dem Zeichnen; frame.dt, frame.time, frame.match, frame.view (siehe unten)
@@ -27,6 +28,7 @@ import { Net, Nets } from './net.js';
 import { Weather } from './weather.js';
 import { Post } from './post.js';
 import { Quality, LIMITS, guessTier } from './quality.js';
+import { loadTextures } from '../core/assets.js';
 
 const NEAR = .12, FAR = 420, SHADOW = [0, 1024, 2048, 4096], REACH = [0, 55, 75, 95];
 const UP = new V3(0, 1, 0);
@@ -52,14 +54,14 @@ class Stage {
 }
 
 export class SceneRenderer {
-  /** extras: { Actors, Fx, BallView, Props, Markers }, jedes darf fehlen. tier: 0..3 oder 'auto'; dann ist extras.firstTier die höchste Startstufe */
+  /** extras: { Actors, Fx, BallView, Props, Markers }, jedes darf fehlen. tier: 0..3 oder 'auto'; dann beginnt extras.firstTier (auf diesem Gerät bewährt) */
   constructor(canvas, core, textures, tier = 'auto', extras = {}) {
     this.canvas = canvas; this.core = core; this.textures = textures; this.extras = extras; this.match = null;
     this.stage = new Stage(); this.look = { night: 0, wet: 0, fans: ['#e0b414', '#12306e'] };
     // Kantenglättung der Leinwand kostet nur Stufe 1 etwas; Stufe 2 und 3 glätten im eigenen Zeichenziel
     const hint = tier === 'auto' ? -1 : tier;
     this.glx = new GLX(canvas, { antialias: hint === 1 || hint < 0 && /Android|iPhone|Mobile/i.test(navigator.userAgent) });
-    this.tier = tier === 'auto' ? Math.min(guessTier(this.glx.caps), extras.firstTier ?? 3) : tier; this.wanted = this.tier;
+    this.tier = tier === 'auto' ? extras.firstTier ?? guessTier(this.glx.caps) : tier; this.wanted = this.tier;
     if (!this.glx.caps.halfFloat) this.tier = this.wanted = Math.min(this.tier, 1);
     this.quality = new Quality(this, tier); if (this.glx.caps.software) this.quality.scale = .7;
     this.lost = false; this.size = { w: 1, h: 1 }; this.stats = { gpu: 0, cpu: 0, calls: 0, tris: 0 };
@@ -68,10 +70,14 @@ export class SceneRenderer {
       planes: new Float32Array(24), grass: 0, roof: true, sky: true, wet: 0, night: 0, goalAge: 999, width: 1, height: 1, tier: this.tier,
     };
     this.block = new Float32Array(FRAME.SIZE); this.shadowBlock = new Float32Array(FRAME.SIZE); this.shadowMat = M4.create(); this.lightView = M4.create(); this.lightProj = M4.create();
-    this.fit = { w: 0, h: 0 }; this.up = new V3(); this.origin = new V3(); this.key = new V3(-34, 46, 30).normalize(); this.last = 0;
+    this.fit = { w: 0, h: 0 }; this.tick = 0; this.busy = 0; this.up = new V3(); this.origin = new V3(); this.key = new V3(-34, 46, 30).normalize(); this.last = 0;
     M4.lookAt(this.lightView, this.key, this.origin, UP);
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
-    canvas.addEventListener('webglcontextrestored', () => { this.glx.reset(); this.build(); this.lost = false; });
+    canvas.addEventListener('webglcontextrestored', async () => {
+      // die Bilder sind nach dem Hochladen freigegeben und kommen aus dem Zwischenspeicher des Browsers neu
+      if (this.textures.body0) this.textures = await loadTextures(this.sharp ? 'hi' : 'lo');
+      this.glx.reset(); this.build(); this.lost = false;
+    });
     this.build(); this.resize();
   }
 
@@ -96,12 +102,12 @@ export class SceneRenderer {
     this.solids = list(Actors, BallView, Props, Fx, Markers, this.air, this.pitch, this.crowd, this.stadium).filter(m => m.drawOpaque);
     this.clear = list(this.stadium, Markers, Fx, this.nets, Actors, BallView, Props, this.air).filter(m => m.drawTransparent);
     this.all = list(this.pitch, this.stadium, this.crowd, this.sky, this.nets, this.air, this.post, Actors, BallView, Props, Markers, Fx);
-    this.queries = []; this.asked = []; this.shadowMap = null;
-    this.commitTier(); if (this.match) this.setMatch(this.match); this.weather(this.look);
+    this.queries = []; this.asked = []; this.shadowMap = null; this.cold = []; this.small = {};
+    this.commitTier(); this.chill(this.tier); if (this.match) this.setMatch(this.match); this.weather(this.look);
   }
 
   setMatch(match) { this.match = match; for (const k in this.modules) this.modules[k]?.setMatch?.(match); }
-  setTextures(textures) { this.textures = { ...this.textures, ...textures }; for (const m of this.all) m.setTextures?.(this.textures); }
+  setTextures(textures) { this.sharp = true; this.textures = { ...this.textures, ...textures }; for (const m of this.all) m.setTextures?.(this.textures); }
 
   /** night, wet: 0..1 oder true/false; fans: zwei Farben der Gäste als #rrggbb */
   weather({ night = 0, wet = 0, fans } = {}) {
@@ -123,7 +129,7 @@ export class SceneRenderer {
   setTier(tier) {
     if (!this.glx.caps.halfFloat) tier = Math.min(tier, 1);
     this.wanted = tier; if (tier === this.tier) return;
-    for (const m of this.all) m.prepare?.(tier);
+    for (const m of this.all) m.prepare?.(tier); this.chill(tier);
   }
   commitTier() {
     const from = this.tier, { glx } = this; this.tier = this.ctx.tier = this.view.tier = this.wanted;
@@ -133,6 +139,15 @@ export class SceneRenderer {
     this.fit.w = 0;
     for (const m of this.all) m.setTier?.(this.tier);
     if (from !== this.tier) { this.quality.tierChanged(from, this.tier); this.resize(); }
+  }
+  /** alle Zeichenarten einer Stufe zum Aufwärmen vormerken, Effekte zuerst: die Kulisse zeichnet sich ohnehin gleich selbst */
+  chill(tier) { this.cold = this.all.flatMap(m => m.warm?.(tier) || []); this.coldTier = tier; }
+  warmUp() {
+    const { glx, cold, small } = this, { gl } = glx; if (!cold.length) { for (const k in small) { glx.dispose(small[k]); delete small[k]; } return; }
+    if (this.tick++ & 1 || !glx.allReady()) return;
+    const [prog, state, vao, type, where = 'scene'] = cold.pop(), direct = where === 'canvas' || where === 'scene' && this.coldTier < 2;
+    glx.bindTarget(direct ? null : small[where] ||= where === 'shadow' ? this.makeShadowMap(8) : this.post.sample(where, 8), 8, 8);
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 1, 1); glx.warm(prog, state, vao, type); gl.disable(gl.SCISSOR_TEST);
   }
   makeShadowMap(size) {
     const { glx } = this, { gl } = glx, t = glx.target({ w: size, h: size, color: false, depth: true, internal: 0 });
@@ -156,11 +171,13 @@ export class SceneRenderer {
   // ---- Bild ----
   /** frame: { match, camera: { pos, at, fov, roll }, dt, time, dof: { focus, amount }, hurt, slow, markers } */
   frame(f) {
-    if (this.lost) return; const t0 = performance.now(), gap = t0 - this.last; this.last = t0;
+    if (this.lost) return;
+    // Zeitstempel des Bildtakts: die eigene Uhr schwankt mit der Rechenzeit davor und täuscht dem Regler einen anderen Schirm vor
+    const t0 = performance.now(), at = document.timeline?.currentTime ?? t0, gap = at - this.last; this.last = at;
     const { glx, quality } = this, { gl } = glx; glx.pump();
-    this.readTimers(); quality.frame(gap, this.stats.gpuFresh); this.stats.gpuFresh = 0;
+    this.readTimers(); quality.frame(gap, this.stats.gpuFresh, this.busy); this.stats.gpuFresh = 0;
     if (quality.pending !== null && (quality.urgent || f.match?.state !== 'play')) { this.setTier(quality.pending); quality.pending = null; }
-    if (this.wanted !== this.tier && glx.allReady()) this.commitTier();
+    if (this.wanted !== this.tier && !this.cold.length && glx.allReady()) this.commitTier();
     if (this.stale) this.applySize();
     const v = this.view, dt = Math.min(f.dt || 0, .1), { w, h } = this.size;
     f.view = v; this.stage.update(dt); this.camera(f.camera, w, h); this.fillBlock(f, dt, w, h);
@@ -170,7 +187,7 @@ export class SceneRenderer {
 
     glx.calls = glx.tris = 0; const timing = this.startTimer();
     glx.bindTexture(UNIT.ads, this.ctx.adsTex); glx.bindTexture(UNIT.ground, this.groundMap.tex);
-    if (this.shadowMap) this.drawShadows();
+    this.warmUp(); if (this.shadowMap) this.drawShadows();
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.ubo);
     const own = this.tier >= 2; glx.bindTarget(own ? this.post.target(w, h) : null, w, h);
     if (this.shadowMap) glx.bindTexture(UNIT.shadow, this.shadowMap.depthTex);
@@ -180,7 +197,7 @@ export class SceneRenderer {
     for (const m of this.clear) m.drawTransparent(v);
     if (own) this.post.run(f, this.canvas.width, this.canvas.height, quality.scale < 1 ? .75 : .4); else if (f.hurt > .01 || f.slow > .01) this.post.overlay(f);
     if (timing) gl.endQuery(glx.caps.timer.TIME_ELAPSED_EXT);
-    this.stats.calls = glx.calls; this.stats.tris = glx.tris; this.stats.cpu = performance.now() - t0;
+    this.stats.calls = glx.calls; this.stats.tris = glx.tris; const now = performance.now(); this.stats.cpu = now - t0; this.busy = now - at;
   }
 
   camera(cam, w, h) {

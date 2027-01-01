@@ -120,15 +120,16 @@ export const passing = {
   },
   /**
    * Wer soll den Ball bekommen? dir: Richtung des Benutzers (ohne: KI). Liefert this.choice oder null;
-   * das Ergebnis gilt bis zum nächsten Aufruf.
+   * das Ergebnis gilt bis zum nächsten Aufruf. open: so frei muss die Gasse mindestens sein.
    */
-  bestPass(p, dir = null, cone = .45) {
+  bestPass(p, dir = null, cone = .45, open = 0) {
     const t = p.team, op = this.opp(t), best = this.choice; let found = false;
     for (const m of t.players) {
       if (m === p || !risen(m)) continue;
       const dx = m.pos.x - p.pos.x, dz = m.pos.z - p.pos.z, d = hyp(dx, dz), cos = dir ? (dx * dir.x + dz * dir.z) / d : 1;
       if (d < 4 || d > 45 || dir && cos < cone) continue;
       let to, ln, f = 1; if (dir) ({ to, ln, f } = this.thread(p, m)); else { to = this.lead(p, m, centre); ln = this.passLane(p.pos, to, op); }
+      if (ln < open) continue;
       this.near(m, op, 12); const s = dir ? this.rateAimed(m, cos, d, ln, this.nearD) : this.rateFree(p, m, d, ln, this.nearD);
       if (!found || s > best.s) { found = true; best.mate = m; best.s = s; best.to.copy(to); best.ln = ln; best.d = d; best.f = f; }
     }

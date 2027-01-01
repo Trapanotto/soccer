@@ -19,9 +19,11 @@ const BUTTONS = [
   { id: 'kBribe', x: 56, y: 220, d: 56, acts: ['bribe', 'bribe'], extra: true },
   { id: 'kThreat', x: 126, y: 204, d: 56, acts: ['threat', 'threat'], extra: true },
 ];
-const LABELS = { pass: 'Pass', shoot: 'Schuss', lob: 'Flanke', tackle: 'Tackling', slide: 'Grätsche', sw: 'Wechsel', elbow: 'Ellbogen', bribe: 'Bestechen', threat: 'Drohen' };
+const LABELS = { pass: 'Pass', shoot: 'Schuss halten', lob: 'Flanke', tackle: 'Tackling', slide: 'Grätsche', sw: 'Wechsel', elbow: 'Ellbogen', bribe: 'Bestechen', threat: 'Drohen' };
 const FOUL = { slide: 1, elbow: 1 };
-const LEARNT = 'blutgraetsche_griffe';
+const LEARNT = 'blutgraetsche_griffe', STEERED = 'blutgraetsche_stick';
+const PRACTICE = 2.5;        // s: nach so viel Lenken braucht es den ruhenden Stick nicht mehr
+const TAP = 250;             // ms: kürzer ist auch links ein Tipp, der überspringt
 const STICK_ZONE = .45, STICK_R = 56, DEAD = .16;
 const GRACE = 200;           // ms: so lange gilt nach einem Ballwechsel noch die alte Bedeutung, falls der Daumen schon unterwegs war
 const ELBOW_WAIT = 110;      // ms: so lange kann aus dem Ellbogen noch ein Sprungtritt werden
@@ -31,13 +33,12 @@ const NONE = -1;
 const buzz = ms => { try { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); } catch { /* nicht erlaubt: dann eben still */ } };
 
 let leftFullscreen = false;
-/** Vollbild und Querformat, wo es geht (Android). Wer das Vollbild verlässt, wird nicht wieder hineingezwungen. */
+/** Vollbild, wo es geht (Android), so herum, wie das Gerät gerade gehalten wird. Wer das Vollbild verlässt, wird nicht wieder hineingezwungen. */
 export async function goFullscreen() {
   if (leftFullscreen || document.fullscreenElement || !document.fullscreenEnabled) return;
   try {
     await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
     document.addEventListener('fullscreenchange', () => { leftFullscreen = !document.fullscreenElement; }, { once: true });
-    await screen.orientation.lock('landscape');
   } catch { /* geht auch ohne */ }
 }
 
@@ -48,9 +49,9 @@ export class Touch {
     this.x = 0; this.y = 0; this.sprint = false; this.active = false;      // Stick: -1..1, y nach oben
     this.aimX = 0; this.aimY = 0; this.aiming = false;                     // Ecke, mit dem Schussfinger gewählt
     this.ball = 0; this.ballBefore = 0; this.changed = -1e9;
-    this.stickId = NONE; this.dirty = true; this.radius = STICK_R;
+    this.stickId = NONE; this.dirty = true; this.radius = STICK_R; this.tapAt = -1e9; this.last = 0;
     this.build();
-    addEventListener('resize', () => { this.dirty = true; });
+    addEventListener('resize', () => requestAnimationFrame(() => this.scale())); this.scale();
   }
 
   get passHeld() { return this.buttons[0].id !== NONE; }
@@ -60,6 +61,7 @@ export class Touch {
     const layer = this.layer = document.createElement('div'); layer.id = 'griffe'; layer.setAttribute('aria-hidden', 'true');
     this.base = layer.appendChild(document.createElement('div')); this.base.id = 'stick';
     this.knob = layer.appendChild(document.createElement('div')); this.knob.id = 'daumen';
+    this.rest = layer.appendChild(document.createElement('div')); this.rest.id = 'ruhe'; this.rest.innerHTML = '<small>Laufen, weiter: Sprint</small>';
     this.buttons = BUTTONS.map(def => {
       const el = layer.appendChild(document.createElement('div')); el.id = def.id;
       el.className = def.extra ? 'knopf nebenbei' : 'knopf';
@@ -68,6 +70,7 @@ export class Touch {
     });
     this.label();
     try { if (localStorage.getItem(LEARNT)) layer.classList.add('gelernt'); } catch { /* egal */ }
+    this.practice = 0; try { if (localStorage.getItem(STEERED)) this.practised(); } catch { /* egal */ }
     document.body.append(layer);
     const on = (type, fn) => layer.addEventListener(type, fn, { passive: false });
     on('pointerdown', e => this.down(e)); on('pointermove', e => this.move(e));
@@ -78,6 +81,9 @@ export class Touch {
 
   /** nach dem ersten Spiel verschwinden die Beschriftungen */
   learnt() { this.layer.classList.add('gelernt'); try { localStorage.setItem(LEARNT, '1'); } catch { /* egal */ } }
+
+  /** wer lenken kann, sieht den Stick nur noch unter dem Daumen */
+  practised() { this.practice = PRACTICE; this.rest.remove(); }
 
   label() {
     for (const b of this.buttons) {
@@ -97,10 +103,14 @@ export class Touch {
   }
   reveal(b, on) { if (b.shown !== on) { b.shown = on; b.el.classList.toggle('an', on); } }
 
+  /** Größe der Griffe für diesen Schirm; sofort, damit nichts springt, wenn der erste Finger kommt */
+  scale() {
+    const k = Math.min(1.35, Math.max(.86, Math.min(innerWidth, innerHeight) / 390)); this.dirty = true;
+    document.documentElement.style.setProperty('--k', k); this.radius = STICK_R * k;
+  }
+  /** wo die Knöpfe liegen, wird erst beim ersten Finger gemessen */
   layout() {
     this.dirty = false;
-    const k = Math.min(1.35, Math.max(.86, Math.min(innerWidth, innerHeight) / 390));
-    document.documentElement.style.setProperty('--k', k); this.radius = STICK_R * k;
     for (const b of this.buttons) {
       const box = b.el.getBoundingClientRect();
       b.cx = box.left + box.width / 2; b.cy = box.top + box.height / 2; b.r = box.width / 2;
@@ -111,14 +121,19 @@ export class Touch {
     if (e.pointerType === 'mouse') return;
     e.preventDefault(); this.onUse();
     if (this.dirty) this.layout();
-    if ('cine' in document.body.dataset) { this.edge.pass = 1; return; }
     try { this.layer.setPointerCapture(e.pointerId); } catch { /* Finger schon wieder weg */ }
-    const b = this.hit(e.clientX, e.clientY);
-    if (b) this.press(b, e);
-    else if (this.stickId === NONE && e.clientX < innerWidth * STICK_ZONE && e.clientY > 56) {
-      this.stickId = e.pointerId; this.ox = e.clientX; this.oy = e.clientY; this.active = true;
-      this.base.classList.add('an'); this.knob.classList.add('an'); this.steer(e.clientX, e.clientY);
-    }
+    const cine = this.cine; this.tapAt = cine ? performance.now() : -1e9;
+    if (cine && e.clientX >= innerWidth * STICK_ZONE) { this.edge.pass = 1; return; }
+    const b = cine ? null : this.hit(e.clientX, e.clientY);
+    if (b) this.press(b, e); else this.grab(e);
+  }
+  get cine() { return 'cine' in document.body.dataset; }
+
+  /** der linke Daumen wird zum Stick, auch schon während einer Zeitlupe: dann lenkt er vom ersten Bild an */
+  grab(e) {
+    if (this.stickId !== NONE || e.clientX >= innerWidth * STICK_ZONE || e.clientY <= 56) return;
+    this.stickId = e.pointerId; this.ox = e.clientX; this.oy = e.clientY; this.active = true;
+    this.base.classList.add('an'); this.knob.classList.add('an'); this.rest.classList.add('weg'); this.steer(e.clientX, e.clientY);
   }
 
   /** nächstgelegener freier Knopf, mit großzügigem Rand */
@@ -150,10 +165,14 @@ export class Touch {
       if (b.act === 'shoot') { this.aimX = aim(dx); this.aimY = aim(dy); this.aiming = this.aimX !== 0 || this.aimY !== 0; }
       return;
     }
+    if (e.buttons && e.pointerType !== 'mouse' && document.body.dataset.screen === 'spiel') this.grab(e); // lag schon da, etwa seit der Pause
   }
 
   up(e, cancelled) {
-    if (e.pointerId === this.stickId) { this.releaseStick(); return; }
+    if (e.pointerId === this.stickId) {
+      if (!cancelled && this.cine && performance.now() - this.tapAt < TAP) this.edge.pass = 1;
+      this.releaseStick(); return;
+    }
     for (const b of this.buttons) {
       if (b.id !== e.pointerId) continue;
       b.id = NONE; b.el.classList.remove('gedrueckt');
@@ -176,11 +195,15 @@ export class Touch {
 
   releaseStick() {
     this.stickId = NONE; this.active = this.sprint = false; this.x = this.y = 0;
-    this.base.classList.remove('an', 'sprint'); this.knob.classList.remove('an');
+    this.base.classList.remove('an', 'sprint'); this.knob.classList.remove('an'); this.rest.classList.remove('weg');
   }
 
   /** je Bild: ein gehaltener Ellbogen löst auch ohne Loslassen aus */
   tick() {
+    const now = performance.now(), gap = Math.min(.1, (now - this.last) / 1000); this.last = now;
+    if (this.practice < PRACTICE && (this.x || this.y) && !this.cine && (this.practice += gap) >= PRACTICE) {
+      this.practised(); try { localStorage.setItem(STEERED, '1'); } catch { /* egal */ }
+    }
     const b = this.buttons[3];
     if (b.id !== NONE && !b.done && performance.now() - b.at > ELBOW_WAIT) { b.done = true; this.edge.elbow = 1; }
   }

@@ -10,6 +10,7 @@
 //       samplers: { uMap: 4 } feste Textureinheiten (0..3 sind vergeben, siehe UNIT).
 //       Gleiche Angaben liefern dasselbe Programm (Zwischenspeicher). Übersetzt wird im Hintergrund.
 //   prog.use()                 aktiviert; false, solange der Treiber noch übersetzt: dann Zeichnen überspringen
+//   glx.warm(prog, state, vao, indexart)   erstes Zeichnen vorwegnehmen, siehe warm() der Module
 //   prog.u.uName               Uniform-Adresse (undefined, wenn unbenutzt; gl.uniform* ignoriert das)
 //
 // Puffer
@@ -54,12 +55,12 @@ export const STATE = {
 };
 
 const WAITING = 2;                                       // Zustände: 2 wartet, 0 wird übersetzt, 1 fertig, -1 fehlerhaft
-/** was beim Start zuletzt drankommt, wenn der Browser nicht nebenher übersetzen kann */
-const LATER = /^(rain|splash|party|smoke|props|particles|decals|markers|ball-trail|overlay|glare|cloth)/;
+/** Reihenfolge, wenn der Browser nicht nebenher übersetzen kann: erst Rasen, Spieler und Ball, dann das Stadion, zuletzt die Effekte */
+const FIRST = ['turf-map', 'pitch', 'kit', 'figure-body', 'figure-head', 'figure-hair', 'figure-blob', 'ball', 'ball-flat', 'markers', 'stadium', 'people-bake', 'crowd-groups', 'sky', 'net', 'crowd-figures'];
 class Program {
   constructor(glx, name, vs, fs, samplers) {
     this.glx = glx; this.name = name; this.u = {}; this.state = WAITING; this.samplers = samplers;
-    this.vsText = vs; this.fsText = fs; this.handle = null;
+    this.vsText = vs; this.fsText = fs; this.handle = null; this.rank = (FIRST.indexOf(name) + 99) % 99;
     if (!glx.patient) this.start();
   }
   start() {
@@ -157,8 +158,14 @@ export class GLX {
   /** Ohne Übersetzung im Hintergrund kommt je Bild ein Programm dran: das Menü steht sofort, die Szene baut sich dahinter auf. */
   pump() {
     if (!this.patient) return; let next = null;
-    for (const p of this.programs.values()) if (p.state === WAITING && (!next || LATER.test(next.name) && !LATER.test(p.name))) next = p;
+    for (const p of this.programs.values()) if (p.state === WAITING && (!next || p.rank < next.rank)) next = p;
     if (next) { next.start(); next.finish(); }
+  }
+  /** Fertig übersetzt heißt nur geprüft: den eigentlichen Bauplan legt der Treiber beim ersten Zeichnen an, abhängig von Eckpunktformat, Mischung
+      und Zielformat. Ein winziges Dreieck mit genau diesen Angaben nimmt das Stocken vorweg. type: 0 ohne Index, sonst Indexart */
+  warm(prog, state, vao, type) {
+    if (!prog.use()) return; this.apply(state); this.bindVao(vao || (this.empty ||= this.gl.createVertexArray()));
+    if (type) this.gl.drawElementsInstanced(this.gl.TRIANGLES, 3, type, 0, 1); else this.gl.drawArraysInstanced(this.gl.TRIANGLES, 0, 3, 1);
   }
   /** sind alle bisher angeforderten Programme einsatzbereit? */
   allReady() { for (const p of this.programs.values()) if (p.state !== 1 && !p.ready) return false; return true; }
